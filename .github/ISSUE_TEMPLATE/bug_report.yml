@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a crash, hang, or unexpected behavior in Project Ouroboros
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **IMPORTANT:** Never attach copyrighted game files (NUP, NSP, XCI, ExeFS, RomFS, NSO, shaders), encryption keys, proprietary game binaries (`xc3.exe`), saves, or unredacted personal paths/credentials.
+  - type: input
+    id: project_version
+    attributes:
+      label: Project Version / Commit Hash
+      placeholder: "e.g., 0.1.0-preview / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: game_version
+    attributes:
+      label: Game Version & Program ID
+      placeholder: "3.0.0 (040074F013262001)"
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: System Specifications
+      description: OS, CPU, GPU, Driver version, RAM, and Graphics settings
+      placeholder: |
+        - OS: Windows 11 24H2 x64
+        - CPU: Intel Core i5-10400
+        - GPU & Driver: NVIDIA RTX 3060 12 GB (Driver xxx.xx)
+        - RAM: 16 GB
+        - Graphics Settings: 1920x1080, Native, TAAU, VSync Off, 60 FPS cap
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Launch ...
+        2. Go to ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Sanitized Logs
+      description: Paste only relevant sanitized excerpts from boot.log or diagnostics (remove personal usernames and absolute paths).
+      render: text
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: I confirm this report contains NO copyrighted game files, encryption keys, saves, or proprietary binaries.
+          required: true

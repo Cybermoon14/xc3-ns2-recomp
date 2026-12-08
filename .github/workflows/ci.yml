@@ -1,0 +1,82 @@
+name: Public Source Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build Launcher, Tests & Hygiene Checks
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: python -B -m pip install -r launcher/requirements.txt
+
+      - name: Validate localization JSON catalogs and config templates
+        shell: pwsh
+        run: |
+          python -B -c "
+          import json, pathlib
+          root = pathlib.Path('.')
+          locales = sorted((root / 'localization').glob('*.json'))
+          assert len(locales) == 5, f'Expected 5 locales, found {len(locales)}'
+          en = json.loads((root / 'localization/en-US.json').read_text(encoding='utf-8'))
+          assert len(en) > 20, 'en-US catalog unexpectedly small'
+          for loc in locales:
+              data = json.loads(loc.read_text(encoding='utf-8'))
+              assert isinstance(data, dict) and len(data) >= len(en) - 5, f'Invalid locale {loc.name}'
+          for doc in ['README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CREDITS.md', 'CODE_PROVENANCE.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md']:
+              assert (root / doc).is_file(), f'Missing {doc}'
+          print(f'Catalogs and license/doc manifests verified ({len(locales)} locales).')
+          "
+
+      - name: Scan for prohibited files, personal paths, and secrets
+        shell: pwsh
+        run: |
+          python -B -c "
+          import pathlib, re, sys
+          root = pathlib.Path('.')
+          forbidden_ext = {'.nup','.nsp','.nsz','.xci','.xcz','.nca','.nso','.npdm','.keys','.sav','.exe','.dll','.spv','.pack','.obj','.profdata','.ard','.arh','.7z'}
+          secret_re = re.compile(r'(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|C:[\\\\/]Users[\\\\/]User[\\\\/]|\\\\\.codex\\\\)', re.I)
+          errors = []
+          for p in root.rglob('*'):
+              if '.git' in p.parts or 'bin' in p.parts or 'obj' in p.parts or not p.is_file():
+                  continue
+              if p.as_posix() == '.github/workflows/ci.yml':
+                  continue
+              if p.suffix.lower() in forbidden_ext:
+                  errors.append(f'Forbidden binary extension: {p}')
+              elif p.suffix.lower() not in {'.png', '.ico', '.jpg'}:
+                  txt = p.read_text(encoding='utf-8', errors='ignore')
+                  m = secret_re.search(txt)
+                  if m:
+                      errors.append(f'Prohibited pattern in {p}: {m.group(0)}')
+          if errors:
+              print('\n'.join(errors), file=sys.stderr)
+              sys.exit(1)
+          print('Sanitization and secret scan passed.')
+          "
+
+      - name: Run Python synthetic and branding unit tests
+        run: python -B -m unittest discover -s tests -v
+
+      - name: Build WPF launcher (Release)
+        run: dotnet build launcher/Ouroboros.csproj -c Release --nologo

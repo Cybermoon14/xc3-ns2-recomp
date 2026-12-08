@@ -1,0 +1,32 @@
+#include <winresrc.h>
+
+// Primary application icon (ID 101 ensures Explorer, Taskbar, Alt+Tab, and shortcuts pick it first)
+101 ICON "../../assets/branding/ouroboros.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 3,0,0,0
+ PRODUCTVERSION 0,2,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Project Ouroboros (Unofficial Fan Project)\0"
+            VALUE "FileDescription", "Xenoblade Chronicles 3 NS2 Edition — Windows Native Runtime\0"
+            VALUE "FileVersion", "3.0.0.0\0"
+            VALUE "InternalName", "xc3\0"
+            VALUE "OriginalFilename", "xc3.exe\0"
+            VALUE "ProductName", "Project Ouroboros — XC3 NS2 Recomp\0"
+            VALUE "ProductVersion", "0.2.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

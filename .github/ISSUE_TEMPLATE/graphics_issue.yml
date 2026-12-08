@@ -1,0 +1,54 @@
+name: Graphics Issue
+description: Report rendering corruption, missing materials, shader artifacts, or upscaler defects
+title: "[Graphics]: "
+labels: ["graphics", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **IMPORTANT:** Do not attach copyrighted game assets, SPIR-V shader packs, or raw shader dumps.
+  - type: input
+    id: project_version
+    attributes:
+      label: Project Version / Commit Hash
+      placeholder: "e.g., 0.1.0-preview / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: game_version
+    attributes:
+      label: Game Version
+      placeholder: "3.0.0 (040074F013262001)"
+    validations:
+      required: true
+  - type: textarea
+    id: hardware_settings
+    attributes:
+      label: GPU, Driver & Graphics Settings
+      placeholder: |
+        - OS: Windows 11 x64
+        - CPU:
+        - GPU & Vulkan Driver Version:
+        - Resolution / Render Quality:
+        - Upscaler (TAAU / DLSS / FSR 3) & VSync:
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: Affected Area / Scene & Steps to Reproduce
+      placeholder: Describe the area, character/effect affected, and how to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Log Excerpt (optional)
+      render: text
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: I confirm this report contains NO copyrighted game assets, shader dumps, or proprietary binaries.
+          required: true

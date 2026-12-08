@@ -1,0 +1,59 @@
+name: Installation Problem
+description: Report an issue validating inputs, configuring the toolchain, or building locally
+title: "[Install]: "
+labels: ["installation", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **IMPORTANT:** Never attach NUP/NSP/XCI packages, ExeFS/RomFS dumps, keys, `xc3.exe`, shader packs, or personal credentials.
+  - type: dropdown
+    id: input_route
+    attributes:
+      label: Installation Route
+      options:
+        - Plaintext NUP Package
+        - Extracted Game Directory (exefs + content)
+        - Launcher Build (.NET 10)
+        - Toolchain / Dependency Setup
+    validations:
+      required: true
+  - type: input
+    id: project_version
+    attributes:
+      label: Project Version / Commit Hash
+      placeholder: "e.g., 0.1.0-preview / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: game_version
+    attributes:
+      label: Game Version
+      placeholder: "3.0.0 (040074F013262001)"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: OS, Hardware & Toolchain Versions
+      placeholder: |
+        - OS: Windows 11 x64
+        - CPU / RAM / Free SSD space:
+        - Python / .NET SDK / CMake / Ninja / clang-cl / MSVC / Windows SDK versions:
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Failing Step & Sanitized Error Output
+      description: Include the exact stage that failed and sanitized stderr/stdout excerpts.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: I confirm this report contains NO copyrighted game files, encryption keys, or personal paths/credentials.
+          required: true

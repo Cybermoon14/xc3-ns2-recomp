@@ -1,0 +1,33 @@
+{
+  "paths": {
+    "Lifter": "",
+    "Nxrt": "",
+    "Media": "",
+    "Graphics": "",
+    "NsoReader": "",
+    "VcInclude": "",
+    "SdkInclude": "",
+    "VcLibrary": "",
+    "SdkLibrary": "",
+    "ClangCl": "",
+    "PowerShell": "",
+    "Translator": "",
+    "Validator": "",
+    "CMake": "",
+    "Ninja": "",
+    "Git": "",
+    "Nasm": "",
+    "VcBin": "",
+    "SdkBin": ""
+  },
+  "sha256": {
+    "ClangCl": "",
+    "PowerShell": "",
+    "Translator": "",
+    "Validator": "",
+    "CMake": "",
+    "Ninja": "",
+    "Git": "",
+    "Nasm": ""
+  }
+}

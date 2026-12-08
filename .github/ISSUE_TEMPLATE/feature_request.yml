@@ -1,0 +1,28 @@
+name: Feature Request
+description: Propose a new feature or UX improvement for Project Ouroboros
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **IMPORTANT:** Do not request copyrighted game files, ROMs, keys, or paywalled features.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Clearly describe the proposed feature and the problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed Design / Details (optional)
+      description: Share UI ideas, configuration keys, or technical references.
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: I confirm this request complies with the project's bring-your-own-game policy and open-source rules.
+          required: true

@@ -1,0 +1,92 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Core Obsidian Surfaces -->
+  <Color x:Key="BgDeepColor">#0B0D13</Color>
+  <Color x:Key="BgSidebarColor">#10131B</Color>
+  <Color x:Key="BgTitleBarColor">#0D1017</Color>
+  <Color x:Key="SurfacePrimaryColor">#151923</Color>
+  <Color x:Key="SurfaceElevatedColor">#1D2330</Color>
+  <Color x:Key="SurfaceInputColor">#121620</Color>
+  <Color x:Key="SurfaceHoverColor">#242C3D</Color>
+  <Color x:Key="BorderSubtleColor">#2A3140</Color>
+  <Color x:Key="BorderStrongColor">#3B4457</Color>
+
+  <!-- Ouroboros Dual-Tone Accents (Crimson + Blue + Violet + Warm Gold) -->
+  <Color x:Key="CrimsonPrimaryColor">#D12C50</Color>
+  <Color x:Key="CrimsonHoverColor">#EB4667</Color>
+  <Color x:Key="CrimsonPressedColor">#A81E3E</Color>
+  <Color x:Key="CrimsonSoftColor">#2E1723</Color>
+  <Color x:Key="OuroborosBlueColor">#4389E8</Color>
+  <Color x:Key="OuroborosBlueSoftColor">#17253B</Color>
+  <Color x:Key="SecondaryVioletColor">#8871C9</Color>
+  <Color x:Key="WarmAccentColor">#D1AE84</Color>
+
+  <!-- Typography & Status -->
+  <Color x:Key="TextPrimaryColor">#F5F5F8</Color>
+  <Color x:Key="TextSecondaryColor">#A9AFBE</Color>
+  <Color x:Key="TextMutedColor">#737D90</Color>
+  <Color x:Key="SuccessColor">#58B68B</Color>
+  <Color x:Key="WarningColor">#D8A660</Color>
+  <Color x:Key="DangerColor">#E25368</Color>
+
+  <!-- Solid Brushes -->
+  <SolidColorBrush x:Key="BgDeepBrush" Color="{StaticResource BgDeepColor}" />
+  <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebarColor}" />
+  <SolidColorBrush x:Key="BgTitleBarBrush" Color="{StaticResource BgTitleBarColor}" />
+  <SolidColorBrush x:Key="SurfacePrimaryBrush" Color="{StaticResource SurfacePrimaryColor}" />
+  <SolidColorBrush x:Key="SurfaceElevatedBrush" Color="{StaticResource SurfaceElevatedColor}" />
+  <SolidColorBrush x:Key="SurfaceInputBrush" Color="{StaticResource SurfaceInputColor}" />
+  <SolidColorBrush x:Key="SurfaceHoverBrush" Color="{StaticResource SurfaceHoverColor}" />
+  <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
+  <SolidColorBrush x:Key="BorderStrongBrush" Color="{StaticResource BorderStrongColor}" />
+
+  <SolidColorBrush x:Key="CrimsonPrimaryBrush" Color="{StaticResource CrimsonPrimaryColor}" />
+  <SolidColorBrush x:Key="CrimsonHoverBrush" Color="{StaticResource CrimsonHoverColor}" />
+  <SolidColorBrush x:Key="CrimsonPressedBrush" Color="{StaticResource CrimsonPressedColor}" />
+  <SolidColorBrush x:Key="CrimsonSoftBrush" Color="{StaticResource CrimsonSoftColor}" />
+  <SolidColorBrush x:Key="OuroborosBlueBrush" Color="{StaticResource OuroborosBlueColor}" />
+  <SolidColorBrush x:Key="OuroborosBlueSoftBrush" Color="{StaticResource OuroborosBlueSoftColor}" />
+  <SolidColorBrush x:Key="SecondaryVioletBrush" Color="{StaticResource SecondaryVioletColor}" />
+  <SolidColorBrush x:Key="WarmAccentBrush" Color="{StaticResource WarmAccentColor}" />
+
+  <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+  <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+  <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
+  <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}" />
+  <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource WarningColor}" />
+  <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}" />
+
+  <!-- Signature Gradients -->
+  <LinearGradientBrush x:Key="HeroPlayGradient" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#E03158" Offset="0.0" />
+    <GradientStop Color="#C42249" Offset="0.65" />
+    <GradientStop Color="#9E1A42" Offset="1.0" />
+  </LinearGradientBrush>
+
+  <LinearGradientBrush x:Key="HeroPlayHoverGradient" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#F24B6E" Offset="0.0" />
+    <GradientStop Color="#D82D54" Offset="0.7" />
+    <GradientStop Color="#B3204C" Offset="1.0" />
+  </LinearGradientBrush>
+
+  <LinearGradientBrush x:Key="OuroborosAccentLine" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#D12C50" Offset="0.0" />
+    <GradientStop Color="#8871C9" Offset="0.52" />
+    <GradientStop Color="#4389E8" Offset="1.0" />
+  </LinearGradientBrush>
+
+  <LinearGradientBrush x:Key="HeroStageBackground" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#06070B" Offset="0.0" />
+    <GradientStop Color="#090B12" Offset="0.55" />
+    <GradientStop Color="#0D111D" Offset="1.0" />
+  </LinearGradientBrush>
+
+  <!-- System Brush Overrides so WPF internal highlight states stay dark -->
+  <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#151923" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2E1B2B" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#F5F5F8" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#242B3A" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#F5F5F8" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#1D2330" />
+  <SolidColorBrush x:Key="{x:Static SystemColors.ControlTextBrushKey}" Color="#F5F5F8" />
+</ResourceDictionary>

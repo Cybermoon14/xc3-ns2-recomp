@@ -1,0 +1,49 @@
+name: Performance Issue
+description: Report low FPS, frame pacing stutters, or high CPU/RAM/VRAM usage
+title: "[Performance]: "
+labels: ["performance", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **IMPORTANT:** Do not attach copyrighted game files, saves, shader packs, or unredacted private logs.
+  - type: input
+    id: project_version
+    attributes:
+      label: Project Version / Commit Hash
+      placeholder: "e.g., 0.1.0-preview / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: game_version
+    attributes:
+      label: Game Version
+      placeholder: "3.0.0 (040074F013262001)"
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: Hardware, OS & Graphics Settings
+      placeholder: |
+        - OS:
+        - CPU:
+        - GPU & Driver:
+        - RAM:
+        - Resolution / Upscaler / VSync / FPS Limit / R5-LAZY-VAMM / SDK HLE:
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: Measured Metrics & Scene
+      description: Share observed FPS, 1% low / worst frametime, GPU frame prep vs GPU busy (`F10` HUD), and whether pipeline cache is warm.
+    validations:
+      required: true
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: I confirm this report contains NO copyrighted game files, encryption keys, or proprietary binaries.
+          required: true

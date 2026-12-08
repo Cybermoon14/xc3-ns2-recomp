@@ -1,0 +1,44 @@
+name: Controller Issue
+description: Report gamepad detection, button mapping, or button prompt overlay issues
+title: "[Controller]: "
+labels: ["controller", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **IMPORTANT:** Never attach third-party `CC BY-NC-ND` controller mod archives or copyrighted game assets.
+  - type: input
+    id: project_version
+    attributes:
+      label: Project Version / Commit Hash
+      placeholder: "e.g., 0.1.0-preview / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: controller
+    attributes:
+      label: Controller Model & Connection Type
+      placeholder: "e.g., Sony DualSense (USB wired / Bluetooth), Xbox Series Controller"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: OS, Game Version & Selected Prompt Profile
+      placeholder: "Windows 11 x64 | 3.0.0 | Auto / PS5 / PS4 / Xbox / Nintendo"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Observed vs Expected Behavior & Steps to Reproduce
+      description: Mention whether you restarted the game after changing prompt profiles.
+    validations:
+      required: true
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: I confirm this report contains NO copyrighted game assets or third-party mod archives.
+          required: true

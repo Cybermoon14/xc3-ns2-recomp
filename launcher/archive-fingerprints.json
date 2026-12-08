@@ -1,0 +1,74 @@
+{
+  "aoc/010074f013263001/romfs/bf3_dlc01.ard": {
+    "bytes": 41628673,
+    "sha256": "041a676543de562c8962f652c35d11ba4972e680c0a1878f32b846eee39bfccf"
+  },
+  "aoc/010074f013263001/romfs/bf3_dlc01.arh": {
+    "bytes": 12640,
+    "sha256": "ea094fa902f696e1b0071aeb5fc94edffa9eaabfc892e5cedbcb25f0221f8436"
+  },
+  "aoc/010074f013263002/romfs/bf3_dlc02.ard": {
+    "bytes": 147629377,
+    "sha256": "5c20f1e78578d3d2aa794b1e9385483e48c73085464cc31456160ea9dc0a41ad"
+  },
+  "aoc/010074f013263002/romfs/bf3_dlc02.arh": {
+    "bytes": 87200,
+    "sha256": "8d64af7985faa8f2fa4183783509fa1ea01806c4e0906cdb65d8591b733e8700"
+  },
+  "aoc/010074f013263003/romfs/bf3_dlc03.ard": {
+    "bytes": 143054900,
+    "sha256": "b19d9fa85047e71872888fe9502c3e371a717913d0a6962e2c8d61e48aef184e"
+  },
+  "aoc/010074f013263003/romfs/bf3_dlc03.arh": {
+    "bytes": 79088,
+    "sha256": "95f1b36f8a2f2daadc36214a6b3b6b70ada0ef8215fcf0b40ce38ee3138e704e"
+  },
+  "aoc/010074f013263004/romfs/bf3_dlc04.ard": {
+    "bytes": 3209691584,
+    "sha256": "9fa6ea99f1d4e3ab91ca14472158aa757be24f21a6bd57a98b2fc223dd33bd07"
+  },
+  "aoc/010074f013263004/romfs/bf3_dlc04.arh": {
+    "bytes": 687504,
+    "sha256": "70e8a0dadeab4349207ec0dd99b42806007e15ed1f21bf20bc2495f619a5b616"
+  },
+  "aoc/010074f013263009/romfs/bf3.ard": {
+    "bytes": 10665030737,
+    "sha256": "88ce50c57053ef31888bb49af93c95b1137f530dd753932eb830d31cd810bc1e"
+  },
+  "aoc/010074f013263009/romfs/bf3.arh": {
+    "bytes": 4247728,
+    "sha256": "cb60bc0cd3e7b273a560646d3c4f9e3db75d2711909949b57fc09ebdcd2d459f"
+  },
+  "aoc/010074f013263009/romfs/dlc01/bf3_dlc01.ard": {
+    "bytes": 22044117,
+    "sha256": "3737b7d7c89659693e42d010cce9705ebfc3ebbc785d1ae79a8f8e34435ff07f"
+  },
+  "aoc/010074f013263009/romfs/dlc01/bf3_dlc01.arh": {
+    "bytes": 7808,
+    "sha256": "497ff0d77712639d1fcd75facc817d10ab855a588c16b6e7717fbcbebebf04ea"
+  },
+  "aoc/010074f013263009/romfs/dlc02/bf3_dlc02.ard": {
+    "bytes": 175289409,
+    "sha256": "4e556a222ac46fdca7718737e30c3ac18eb52369c8db922325bff44451d0e6e2"
+  },
+  "aoc/010074f013263009/romfs/dlc02/bf3_dlc02.arh": {
+    "bytes": 59184,
+    "sha256": "628a753cec9bac1da2c749a914c58240b472d12e02762b5f6cbfe33d2b461707"
+  },
+  "aoc/010074f013263009/romfs/dlc03/bf3_dlc03.ard": {
+    "bytes": 189227524,
+    "sha256": "f7f24fc257061a5c14971847696b2733b52df0cd840adf22d9b4c3d9abe5ea06"
+  },
+  "aoc/010074f013263009/romfs/dlc03/bf3_dlc03.arh": {
+    "bytes": 59728,
+    "sha256": "8a5319dd8be912f442171acb200ec3664718827213ad1caa25be44a24909f484"
+  },
+  "aoc/010074f013263009/romfs/dlc04/bf3_dlc04.ard": {
+    "bytes": 2879296944,
+    "sha256": "2e4c223cfbf2d115c6e4c26abcaf79fb8fcec6c41392a61dc5a21fb6bf9633e0"
+  },
+  "aoc/010074f013263009/romfs/dlc04/bf3_dlc04.arh": {
+    "bytes": 446064,
+    "sha256": "8d5dab1142372f7cc780d65750b499edc0f835269a68c86daf9ce598f3a171cf"
+  }
+}

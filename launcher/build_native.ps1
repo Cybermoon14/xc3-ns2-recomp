@@ -1,0 +1,87 @@
+# Configure and build the game-independent runtime, then link with fresh XC3 objects.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$NxrtCheckout,
+    [Parameter(Mandatory)][string]$Media,
+    [Parameter(Mandatory)][string]$GraphicsSources,
+    [Parameter(Mandatory)][string]$Validator,
+    [Parameter(Mandatory)][string]$ClangCl,
+    [Parameter(Mandatory)][string]$ExeFs,
+    [Parameter(Mandatory)][string]$CpuOutput,
+    [Parameter(Mandatory)][string]$Output,
+    [string]$SdkExtraLifter,
+    [string]$Nasm,
+    [string]$VerifiedGenericRuntime,
+    [switch]$ProfileInstrumentation,
+    [switch]$ConfigureOnly
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$pin = '8f73e6044b2832d6418ec7a3a1552434c9d80c08'
+if ((git -C $NxrtCheckout rev-parse HEAD) -ne $pin -or
+    (git -C $NxrtCheckout status --porcelain --untracked-files=no)) { throw 'Unexpected or modified NXRT source.' }
+if (!$env:INCLUDE -or !$env:LIB) { throw 'Load an x64 clang-cl/MSVC and Windows SDK environment first.' }
+$nxrt = Join-Path $NxrtCheckout 'third_party/fefw-recomp'
+if (!$SdkExtraLifter) { $SdkExtraLifter = Join-Path $nxrt 'recomp' }
+$native = Join-Path $Output 'native'
+$generic = if ($VerifiedGenericRuntime) { (Resolve-Path -LiteralPath $VerifiedGenericRuntime).Path } else { Join-Path $Output "nxrt" }
+$moduleTable = Join-Path $CpuOutput 'module_table.inc'
+$objects = Join-Path $CpuOutput 'objects'
+$artifactInputs = @($ClangCl,$Validator,$moduleTable,"$objects/build_manifest.json","$ExeFs/sdk","$Media/lib/avcodec.lib","$SdkExtraLifter/nxrecomp")
+if ($ConfigureOnly) { $artifactInputs = $artifactInputs | Where-Object { $_ -notlike '*build_manifest.json' } }
+foreach($p in $artifactInputs) { if (!(Test-Path -LiteralPath $p)) { throw "Missing verified build input: $p" } }
+$common = @('-G','Ninja',"-DCMAKE_C_COMPILER=$ClangCl","-DCMAKE_CXX_COMPILER=$ClangCl",'-DCMAKE_BUILD_TYPE=Release')
+& (Join-Path $repo "tools/prepare_m6_deps.ps1") -Output $GraphicsSources -VerifyOnly
+$vendorSources = @()
+foreach($name in 'SDL3','VULKAN_HEADERS','VMA','VOLK','IMGUI','ZSTD') {
+    $path = Join-Path $GraphicsSources $name.ToLowerInvariant()
+    $vendorSources += "-DFETCHCONTENT_SOURCE_DIR_$name=$path"
+}
+$nxrtArgs = @('-S',"$nxrt/runtime",'-B',$generic,
+    '-DFETCHCONTENT_FULLY_DISCONNECTED=ON','-DNXRT_BUILD_TESTS=OFF','-DNXRT_BUILD_GAMES=OFF','-DNXRT_BUILD_GFX=ON',
+    '-DNXRT_ASTC2BC7=OFF','-DNXRT_DAV1D=ON',"-DNXRT_FFMPEG_DIR=$Media",
+    "-DNXRT_LIBVPX_INCLUDE=$Media/include","-DNXRT_LIBVPX_LIB=$Media/lib/vpx.lib",
+    "-DNXRT_VORBIS_INCLUDE=$Media/include","-DNXRT_VORBIS_LIB=$Media/lib/vorbis.lib","-DNXRT_OGG_LIB=$Media/lib/ogg.lib")
+if ($Nasm) { $nxrtArgs += "-DNXRT_NASM=$Nasm" }
+if (!$VerifiedGenericRuntime) {
+    & cmake @nxrtArgs @common @vendorSources
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($ConfigureOnly) { exit 0 }
+    & cmake --build $generic --target nxrt nxrt_gfx --parallel 2
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+$settings = @(
+    '-S',"$repo/runtime/windows_native",'-B',$native,
+    "-DOUROBOROS_XC2_SOURCE_DIR=$NxrtCheckout", "-DOUROBOROS_MEDIA_DIR=$Media",
+    "-DOUROBOROS_SPIRV_VALIDATOR=$Validator","-DOUROBOROS_SDK_EXTRA_LIFTER=$SdkExtraLifter",
+    "-DOUROBOROS_MODULE_TABLE=$moduleTable","-DOUROBOROS_LIFTED_DIR=$objects",
+    "-DOUROBOROS_GFX_DEPS=$GraphicsSources","-DOUROBOROS_NXRT_V036_DIR=$generic",
+    "-DOUROBOROS_SDK_NSO=$ExeFs/sdk",'-DOUROBOROS_RUNTIME_V036=ON','-DOUROBOROS_PLAY_UI=ON',
+    '-DOUROBOROS_TPOOL_MULTISNAP=ON','-DOUROBOROS_R3_TEMPORAL=ON','-DOUROBOROS_R3_DISPATCH=ON',
+    '-DOUROBOROS_R3_SDK_HLE=ON','-DOUROBOROS_R3_NVN=ON','-DOUROBOROS_R3_GFX_RECOVERY=ON',
+    '-DOUROBOROS_R5_STABILITY=ON','-DOUROBOROS_R6_PROMPTS=ON','-DOUROBOROS_R7_UI_CATALOG=ON',
+    '-DOUROBOROS_SDK_EXTRA_ENTRIES=ON','-DOUROBOROS_SPIRV_XFB_FIX=ON')
+if ($ProfileInstrumentation) {
+    $resource = (& $ClangCl /clang:-print-resource-dir).Trim()
+    $profileRuntime = Join-Path $resource "lib/windows/clang_rt.profile-x86_64.lib"
+    if (!(Test-Path -LiteralPath $profileRuntime -PathType Leaf)) { throw "The selected clang-cl has no profiling runtime." }
+    $settings += @("-DOUROBOROS_R3_PGO_GEN=ON", "-DLLVM_PROFILE_RT=$profileRuntime")
+}
+& cmake @settings @common
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& cmake --build $native --target xc3 --parallel 2
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# This codec helper has no game inputs. Build it locally with the pinned source.
+$textureSource = Join-Path $nxrt 'tools/textures/src'
+$textureTools = Join-Path $Output 'texture-tools'
+New-Item -ItemType Directory -Path $textureTools -Force | Out-Null
+$textureTools = (Resolve-Path -LiteralPath $textureTools).Path
+Push-Location -LiteralPath $textureTools
+try {
+    & $ClangCl /nologo /std:c++20 /O2 /EHsc /LD "/I$textureSource" "$repo/tools/r6_bc7_bridge.cpp" "$textureSource/bc7e_cpp.cpp" '/Fe:r8_bc7.dll'
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Copy-Item -LiteralPath "$nxrt/tools/textures/licenses/LICENSE.bc7enc_rdo" -Destination $textureTools
+} finally {
+    Pop-Location
+}
+Get-FileHash -LiteralPath "$native/xc3.exe" -Algorithm SHA256
