@@ -116,6 +116,23 @@ public partial class MainWindow
         return btn;
     }
 
+    private Button ActionButtonAsync(string label, Func<Task> onClick, string? styleKey = null, string? iconPath = null, bool filledIcon = false)
+    {
+        return ActionButton(label, () => _ = SafeRunUiTask(label, onClick), styleKey, iconPath, filledIcon);
+    }
+
+    private async Task SafeRunUiTask(string actionName, Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception ex)
+        {
+            SetInstallError(actionName, ex.Message, -1, ex.ToString(), SuggestFixForError(ex.Message));
+        }
+    }
+
     private Grid TwoColumnGrid(UIElement left, UIElement right, double gap = 14)
     {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 14) };
@@ -410,10 +427,12 @@ public partial class MainWindow
     {
         AddPageHeader("Installation", T("Choose your authorized game source"), "STANDALONE PREPARATION");
         var marker = Installed();
+        bool busy = operation != null || installFlowActive;
 
-        // 6-stage visual stepper
-        string[] steps = ["Verify Game Data", "Prepare Native Code", "Compile Runtime", "Prepare Shaders", "Verify Installation", "Ready to Play"];
-        int completedCount = Ready ? 6 : (marker != null ? 4 : (!string.IsNullOrWhiteSpace(gameSource) ? 1 : 0));
+        // 1. REAL LIVE 6-STAGE PROGRESS STEPPER (driven strictly by actual backend activity)
+        string[] steps = ["Verify Game Data", "Dependencies & Prep", "Prepare Native Code", "Compile Runtime", "Prepare Shaders", "Verify & Ready"];
+        int completedCount = Ready ? 6 : (installStageIndex >= 0 ? installStageIndex : (validatedResidentBytes != null ? 1 : 0));
+        var stepperStack = new StackPanel();
         var stepperGrid = new Grid();
         for (int i = 0; i < steps.Length; i++)
             stepperGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -421,27 +440,161 @@ public partial class MainWindow
         for (int i = 0; i < steps.Length; i++)
         {
             bool done = i < completedCount;
-            bool active = i == completedCount && operation != null;
+            bool active = busy && i == Math.Clamp(installStageIndex, 0, steps.Length - 1);
+            bool failed = !busy && lastInstallError != null && i == Math.Clamp(installStageIndex, 0, steps.Length - 1);
             var sp = new StackPanel { Margin = new Thickness(0, 0, i == steps.Length - 1 ? 0 : 8, 0) };
             var bar = new Border
             {
                 Height = 4, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 0, 8),
-                Background = done ? ResBrush("SuccessBrush") : active ? ResBrush("CrimsonPrimaryBrush") : HexBrush("#252C3D")
+                Background = failed ? ResBrush("CrimsonPrimaryBrush")
+                           : done ? ResBrush("SuccessBrush")
+                           : active ? ResBrush("OuroborosBlueBrush")
+                           : HexBrush("#252C3D")
             };
             sp.Children.Add(bar);
             sp.Children.Add(new TextBlock
             {
                 Text = $"{i + 1}. {steps[i]}",
                 FontSize = 11.5,
-                FontWeight = done || active ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = done ? ResBrush("TextPrimaryBrush") : active ? ResBrush("CrimsonHoverBrush") : ResBrush("TextMutedBrush")
+                FontWeight = done || active || failed ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = failed ? HexBrush("#F6A4B5")
+                           : done ? ResBrush("TextPrimaryBrush")
+                           : active ? ResBrush("OuroborosBlueBrush")
+                           : ResBrush("TextMutedBrush")
             });
             Grid.SetColumn(sp, i);
             stepperGrid.Children.Add(sp);
         }
-        Page.Children.Add(MakeCard(stepperGrid, elevated: false, padding: new Thickness(18, 14, 18, 14)));
+        stepperStack.Children.Add(stepperGrid);
 
-        // Two prominent source cards side-by-side: INSTALL FROM NUP | USE EXTRACTED GAME FILES
+        if (busy)
+        {
+            var liveRow = new DockPanel { Margin = new Thickness(0, 12, 0, 6) };
+            stageControl = new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(installCurrentStage) ? "Preparing installation…" : installCurrentStage,
+                FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("TextPrimaryBrush")
+            };
+            DockPanel.SetDock(stageControl, Dock.Left);
+            liveRow.Children.Add(stageControl);
+
+            var elapsedStr = installStartedUtc is { } st ? $"Elapsed: {(int)(DateTime.UtcNow - st).TotalMinutes:D2}:{(DateTime.UtcNow - st).Seconds:D2}" : "Elapsed: 00:00";
+            elapsedControl = new TextBlock
+            {
+                Text = elapsedStr, FontSize = 12, Foreground = ResBrush("TextMutedBrush"),
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            liveRow.Children.Add(elapsedControl);
+            stepperStack.Children.Add(liveRow);
+
+            opControl = new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(installCurrentOp) ? "Working…" : installCurrentOp,
+                FontSize = 12, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            stepperStack.Children.Add(opControl);
+
+            progressControl = new ProgressBar
+            {
+                Height = 6,
+                IsIndeterminate = installMeasurableProgress == null,
+                Minimum = 0, Maximum = 100,
+                Value = installMeasurableProgress ?? 0
+            };
+            stepperStack.Children.Add(progressControl);
+        }
+        Page.Children.Add(MakeCard(stepperStack, elevated: busy, padding: new Thickness(18, 14, 18, 14)));
+
+        // 2. TOP-PINNED ACTIONABLE ERROR CARD (NEVER silent, ALWAYS visible without scrolling!)
+        if (lastInstallError != null)
+        {
+            var errStack = new StackPanel();
+            var errHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var title = new TextBlock
+            {
+                Text = $"Installation Error — {lastInstallError.Stage}",
+                FontSize = 14, FontWeight = FontWeights.Bold, Foreground = HexBrush("#FF8FA3")
+            };
+            DockPanel.SetDock(title, Dock.Left);
+            errHead.Children.Add(title);
+            if (lastInstallError.ExitCode != -1)
+            {
+                var exitPill = Pill($"Exit {lastInstallError.ExitCode}", HexBrush("#FF8FA3"), HexBrush("#33141E"));
+                exitPill.HorizontalAlignment = HorizontalAlignment.Right;
+                errHead.Children.Add(exitPill);
+            }
+            errStack.Children.Add(errHead);
+            errStack.Children.Add(new TextBlock
+            {
+                Text = lastInstallError.Message, FontSize = 13, FontWeight = FontWeights.SemiBold,
+                Foreground = ResBrush("TextPrimaryBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6)
+            });
+            errStack.Children.Add(new TextBlock
+            {
+                Text = $"Suggested action: {lastInstallError.Suggestion}", FontSize = 12.5,
+                Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            var errActions = new WrapPanel();
+            if (lastInstallError.RetryAction != null)
+                errActions.Children.Add(ActionButtonAsync("Retry", lastInstallError.RetryAction, "PrimaryButtonStyle", Icons.Check));
+            errActions.Children.Add(ActionButton("Copy Diagnostics", CopyInstallDiagnostics, null, Icons.Clipboard));
+            if (!string.IsNullOrWhiteSpace(lastInstallLogPath) && File.Exists(lastInstallLogPath))
+                errActions.Children.Add(ActionButton("Open Log", () => OpenFolder(Path.GetDirectoryName(lastInstallLogPath)!), null, Icons.Folder));
+            errActions.Children.Add(ActionButton("Dismiss", () => { lastInstallError = null; statusText = ""; Build(); }, "GhostButtonStyle"));
+            errStack.Children.Add(errActions);
+
+            var errCard = MakeCard(errStack, elevated: true, padding: new Thickness(18, 14, 18, 14), borderOverride: ResBrush("CrimsonPrimaryBrush"));
+            errCard.Background = HexBrush("#24121A");
+            Page.Children.Add(errCard);
+        }
+
+        // 3. EXPLICIT DEPENDENCY AUTHORIZATION CARD (Shown BEFORE downloading official external packages!)
+        if (depAuthRequested && depStatus != null && depStatus.MissingProvisionable.Count > 0)
+        {
+            var authStack = new StackPanel();
+            authStack.Children.Add(new TextBlock
+            {
+                Text = "Authorization Required — Download Verified Official Build Dependencies",
+                FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = ResBrush("TextPrimaryBrush"), Margin = new Thickness(0, 0, 0, 6)
+            });
+            authStack.Children.Add(new TextBlock
+            {
+                Text = $"To compile and validate Xenoblade Chronicles 3 locally without manual PowerShell scripts, the launcher needs to download approximately {depStatus.EstimatedDownloadMib} MiB of official open-source/Microsoft build dependencies into:\n{ResolveDepsRoot()}",
+                FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            foreach (var item in depStatus.MissingProvisionable)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                var sz = Pill($"~{item.SizeMib} MiB", ResBrush("OuroborosBlueBrush"), HexBrush("#131D2E"));
+                DockPanel.SetDock(sz, Dock.Right);
+                row.Children.Add(sz);
+                row.Children.Add(new StackPanel
+                {
+                    Children =
+                    {
+                        new TextBlock { Text = item.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("TextPrimaryBrush") },
+                        new TextBlock { Text = item.Source, FontSize = 11, Foreground = ResBrush("TextMutedBrush") }
+                    }
+                });
+                authStack.Children.Add(row);
+            }
+
+            var authBtns = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var goAuth = ActionButtonAsync("Authorize & Install Dependencies", () => InstallGameAsync(authorizedProvision: true), "PrimaryButtonStyle", Icons.Check);
+            goAuth.IsEnabled = !busy;
+            authBtns.Children.Add(goAuth);
+            authBtns.Children.Add(ActionButton("Cancel", () => { depAuthRequested = false; Build(); }, "GhostButtonStyle"));
+            authStack.Children.Add(authBtns);
+
+            var authCard = MakeCard(authStack, elevated: true, padding: new Thickness(18, 16, 18, 16), borderOverride: ResBrush("OuroborosBlueBrush"));
+            authCard.Background = HexBrush("#121B2B");
+            Page.Children.Add(authCard);
+        }
+
+        // 4. TWO PROMINENT SOURCE CARDS: INSTALL FROM NUP | USE EXTRACTED GAME FILES
         var nupBody = new StackPanel();
         var nupHead = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         nupHead.Children.Add(new Border
@@ -468,8 +621,9 @@ public partial class MainWindow
         {
             sourceMode = "nup";
             var dlg = new OpenFileDialog { Filter = T("Plaintext NUP (*.nup)") + "|*.nup" };
-            if (dlg.ShowDialog() == true) { gameSource = dlg.FileName; Build(); }
+            if (dlg.ShowDialog(this) == true) { gameSource = dlg.FileName; lastInstallError = null; Build(); }
         }, "PrimaryButtonStyle", Icons.Archive);
+        browseNup.IsEnabled = !busy;
         nupBody.Children.Add(browseNup);
 
         var extBody = new StackPanel();
@@ -498,19 +652,20 @@ public partial class MainWindow
         {
             sourceMode = "extracted";
             var sel = SelectDirectory(T("Select folder"));
-            if (sel.Length > 0) { gameSource = sel; Build(); }
+            if (sel.Length > 0) { gameSource = sel; lastInstallError = null; Build(); }
         }, null, Icons.Folder);
+        browseExt.IsEnabled = !busy;
         extBody.Children.Add(browseExt);
 
-        var nupTile = SelectableTile(nupBody, sourceMode == "nup", () => { sourceMode = "nup"; Build(); }, ResBrush("CrimsonPrimaryBrush"));
-        var extTile = SelectableTile(extBody, sourceMode == "extracted", () => { sourceMode = "extracted"; Build(); }, ResBrush("OuroborosBlueBrush"));
+        var nupTile = SelectableTile(nupBody, sourceMode == "nup", () => { if (!busy) { sourceMode = "nup"; Build(); } }, ResBrush("CrimsonPrimaryBrush"), !busy);
+        var extTile = SelectableTile(extBody, sourceMode == "extracted", () => { if (!busy) { sourceMode = "extracted"; Build(); } }, ResBrush("OuroborosBlueBrush"), !busy);
         Page.Children.Add(TwoColumnGrid(nupTile, extTile));
 
-        // Paths, Disk Space & Preparation Actions Card
-        var form = CardSection(Page, "Paths & Preparation Actions", T("Use an empty destination. Extracted game data is referenced in place."), Icons.NavGeometry("Installation"));
+        // 5. PATHS, DISK SPACE & PRIMARY "INSTALL GAME" ACTION CARD
+        var form = CardSection(Page, "Destination & Installation", "Select your game source and destination, then click Install Game to run the complete verified pipeline.", Icons.NavGeometry("Installation"));
 
         form.Children.Add(new TextBlock { Text = "Selected Game Source", Style = ResStyle("FieldLabelText") });
-        var srcBox = new TextBox { Text = gameSource, Margin = new Thickness(0, 0, 0, 12) };
+        var srcBox = new TextBox { Text = gameSource, Margin = new Thickness(0, 0, 0, 12), IsEnabled = !busy };
         srcBox.TextChanged += (_, _) => gameSource = srcBox.Text;
         form.Children.Add(srcBox);
 
@@ -518,37 +673,30 @@ public partial class MainWindow
         var destRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         destRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var destBox = new TextBox { Text = destination, Margin = new Thickness(0, 0, 10, 0) };
-        destBox.TextChanged += (_, _) => destination = destBox.Text;
+        var destBox = new TextBox { Text = destination, Margin = new Thickness(0, 0, 10, 0), IsEnabled = !busy };
+        destBox.TextChanged += (_, _) => { destination = destBox.Text; depStatus = null; };
         Grid.SetColumn(destBox, 0);
         var destBtn = ActionButton(T("Select folder"), () =>
         {
             var sel = SelectDirectory(T("Destination"));
-            if (sel.Length > 0) { destination = sel; Build(); }
+            if (sel.Length > 0) { destination = sel; depStatus = null; lastInstallError = null; Build(); _ = CheckDependenciesAsync(); }
         }, null, Icons.Folder);
         destBtn.Margin = new Thickness(0);
+        destBtn.IsEnabled = !busy;
         Grid.SetColumn(destBtn, 1);
         destRow.Children.Add(destBox);
         destRow.Children.Add(destBtn);
         form.Children.Add(destRow);
 
-        // Real Disk & Metadata Summary Strip
-        string freeSpace = "—";
-        try
-        {
-            var rootDir = Path.GetPathRoot(Path.GetFullPath(string.IsNullOrWhiteSpace(destination) ? AppContext.BaseDirectory : destination));
-            if (rootDir != null)
-            {
-                var di = new DriveInfo(rootDir);
-                if (di.IsReady) freeSpace = $"{FormatGiB((ulong)di.AvailableFreeSpace)} available on {di.Name}";
-            }
-        }
-        catch { }
-
+        // Disk Space Across Affected Drives
+        var diskInfo = CheckAffectedDiskSpace(string.IsNullOrWhiteSpace(destination) ? AppContext.BaseDirectory : destination, sourceMode == "nup", validatedResidentBytes ?? 0);
         var metaStrip = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-        metaStrip.Children.Add(Pill($"Target: XC3 NS2 3.0.0 (040074F013262001)", ResBrush("TextSecondaryBrush"), HexBrush("#121723"), ResBrush("BorderSubtleBrush")));
+        metaStrip.Children.Add(Pill("Target: XC3 NS2 3.0.0 (040074F013262001)", ResBrush("TextSecondaryBrush"), HexBrush("#121723"), ResBrush("BorderSubtleBrush")));
         metaStrip.Children.Add(new Border { Width = 8 });
-        metaStrip.Children.Add(Pill($"Disk: {freeSpace}", ResBrush("OuroborosBlueBrush"), HexBrush("#131D2E")));
+        metaStrip.Children.Add(Pill(
+            string.IsNullOrWhiteSpace(diskInfo.Summary) ? "Disk: —" : $"Disk: {diskInfo.Summary}",
+            diskInfo.Ok ? ResBrush("OuroborosBlueBrush") : HexBrush("#FF8FA3"),
+            diskInfo.Ok ? HexBrush("#131D2E") : HexBrush("#33141E")));
         if (marker != null)
         {
             metaStrip.Children.Add(new Border { Width = 8 });
@@ -556,37 +704,128 @@ public partial class MainWindow
         }
         form.Children.Add(metaStrip);
 
+        // Primary Unified CTA: INSTALL GAME
+        var primaryActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var installGameBtn = ActionButtonAsync(
+            busy ? "Installing…" : "Install Game",
+            () => InstallGameAsync(authorizedProvision: false),
+            "HeroPlayButtonStyle",
+            Icons.Chip);
+        installGameBtn.IsEnabled = !busy && !AnyGame();
+        primaryActions.Children.Add(installGameBtn);
+
         if (operation != null)
         {
-            form.Children.Add(new ProgressBar { IsIndeterminate = true, Margin = new Thickness(0, 0, 0, 12) });
+            primaryActions.Children.Add(ActionButton(T("Cancel"), () => operation.Cancel(), "GhostButtonStyle"));
         }
-
-        var actions = new WrapPanel();
-        var inspectBtn = ActionButton(T("Inspect source"), async () => await Run("validate", gameSource), null, Icons.Check);
-        inspectBtn.IsEnabled = Editable;
-        actions.Children.Add(inspectBtn);
-
-        var prepBtn = ActionButton(T("Prepare game data"), async () => await Run("prepare", gameSource, destination), null, Icons.NavGeometry("Installation"));
-        prepBtn.IsEnabled = Editable;
-        actions.Children.Add(prepBtn);
-
-        var buildBtn = ActionButton(T("Build from source"), async () =>
+        else if (!busy && lastInstallError == null && !Ready)
         {
-            var picker = new OpenFileDialog { Filter = T("Verified local toolchain descriptor (*.json)") + "|*.json" };
-            if (picker.ShowDialog() == true && await Run("build-install", gameSource, destination, picker.FileName) is not null)
+            var checkDepsBtn = ActionButtonAsync(depCheckBusy ? "Checking…" : "Check Dependencies", async () => { await CheckDependenciesAsync(); }, "GhostButtonStyle", Icons.Check);
+            checkDepsBtn.IsEnabled = !depCheckBusy;
+            primaryActions.Children.Add(checkDepsBtn);
+        }
+        form.Children.Add(primaryActions);
+
+        // 6. GRAPHICAL DEPENDENCY STATUS SUMMARY
+        var depStack = new StackPanel();
+        if (depCheckBusy)
+        {
+            depStack.Children.Add(new TextBlock { Text = "Scanning installed Windows build tools and dependencies…", FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush") });
+        }
+        else if (depStatus != null)
+        {
+            var pills = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            (string Key, string Label)[] hostItems =
+            [
+                ("python", "Python 3.11+"), ("dotnet_sdk_10", ".NET 10 SDK"), ("msvc_root", "MSVC C++"),
+                ("clang_cl", "LLVM clang-cl"), ("cmake", "CMake"), ("ninja", "Ninja"), ("git", "Git"),
+                ("nasm", "NASM"), ("pwsh", "PowerShell 7"), ("sdk_ver", "Windows SDK"), ("spirv_val", "SPIRV-Tools")
+            ];
+            foreach (var (k, lbl) in hostItems)
+            {
+                bool ok = depStatus.Detected.TryGetValue(k, out var val) && !string.IsNullOrWhiteSpace(val);
+                var p = Pill(ok ? $"✓ {lbl}" : $"✕ {lbl}", ok ? ResBrush("SuccessBrush") : ResBrush("WarningBrush"), ok ? HexBrush("#12241D") : HexBrush("#2A2114"));
+                p.Margin = new Thickness(0, 0, 6, 6);
+                pills.Children.Add(p);
+            }
+            depStack.Children.Add(pills);
+
+            if (depStatus.ReadyForNativeBuild)
+            {
+                depStack.Children.Add(new TextBlock { Text = $"All build dependencies ready ({depStatus.ToolchainJson}). Click Install Game to begin.", FontSize = 12, Foreground = ResBrush("SuccessBrush") });
+            }
+            else if (depStatus.MissingSystem.Count > 0)
+            {
+                depStack.Children.Add(new TextBlock
+                {
+                    Text = $"Install missing host tools first: {string.Join(", ", depStatus.MissingSystem)} (see docs/BUILD.md).",
+                    FontSize = 12, Foreground = HexBrush("#FF8FA3"), TextWrapping = TextWrapping.Wrap
+                });
+            }
+            else if (depStatus.MissingProvisionable.Count > 0)
+            {
+                depStack.Children.Add(new TextBlock
+                {
+                    Text = $"{depStatus.MissingProvisionable.Count} official build package(s) (~{depStatus.EstimatedDownloadMib} MiB) can be provisioned automatically into {ResolveDepsRoot()} when you click Install Game.",
+                    FontSize = 12, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap
+                });
+            }
+        }
+        else
+        {
+            depStack.Children.Add(new TextBlock { Text = "Click Check Dependencies or Install Game to verify local build prerequisites.", FontSize = 12, Foreground = ResBrush("TextMutedBrush") });
+        }
+        Page.Children.Add(MakeCard(depStack, elevated: false, padding: new Thickness(18, 12, 18, 12)));
+
+        // 7. EXPANDABLE ADVANCED PREPARATION TOOLS (preserves manual/individual actions!)
+        var advBody = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        advBody.Children.Add(new TextBlock
+        {
+            Text = "Individual preparation steps and custom toolchain overrides for advanced users.",
+            Style = ResStyle("FieldHintText"), Margin = new Thickness(0, 0, 0, 10)
+        });
+        var advActions = new WrapPanel();
+
+        var inspectBtn = ActionButtonAsync(T("Inspect source"), async () => { await Run("validate", gameSource); }, null, Icons.Check);
+        inspectBtn.IsEnabled = !busy && Editable;
+        advActions.Children.Add(inspectBtn);
+
+        var prepBtn = ActionButtonAsync(T("Prepare game data"), async () => { await Run("prepare", gameSource, destination); }, null, Icons.NavGeometry("Installation"));
+        prepBtn.IsEnabled = !busy && Editable;
+        advActions.Children.Add(prepBtn);
+
+        var customBuildBtn = ActionButtonAsync("Build with Custom Toolchain JSON…", async () =>
+        {
+            if (string.IsNullOrWhiteSpace(gameSource) || string.IsNullOrWhiteSpace(destination))
+            {
+                SetInstallError("Custom Build", "Select a game source and destination before choosing a toolchain JSON.", -1,
+                    "Game source or destination is empty.", "Fill in Selected Game Source and Destination first.");
+                return;
+            }
+            var picker = new OpenFileDialog
+            {
+                Title = "Select verified local toolchain.local.json",
+                Filter = T("Verified local toolchain descriptor (*.json)") + "|*.json"
+            };
+            if (picker.ShowDialog(this) != true)
+            {
+                Status("Custom toolchain selection canceled. Use 'Install Game' for automatic dependency setup.", error: false);
+                return;
+            }
+            if (await Run("build-install", gameSource, destination, picker.FileName) is not null)
             {
                 folder = destination;
                 integrityFault = false;
                 Store();
                 Go("Home");
             }
-        }, "PrimaryButtonStyle", Icons.Chip);
-        buildBtn.IsEnabled = Editable;
-        actions.Children.Add(buildBtn);
+        }, null, Icons.Chip);
+        customBuildBtn.IsEnabled = !busy && Editable;
+        advActions.Children.Add(customBuildBtn);
 
         if (paths.Release.Length > 0)
         {
-            var r6Btn = ActionButton(T("Install with verified local R6"), async () =>
+            var r6Btn = ActionButtonAsync(T("Install with verified local R6"), async () =>
             {
                 if (await Run("install", gameSource, destination, paths.Release, paths.Media, paths.Shaders) is not null)
                 {
@@ -596,15 +835,21 @@ public partial class MainWindow
                     Go("Home");
                 }
             });
-            r6Btn.IsEnabled = Editable;
-            actions.Children.Add(r6Btn);
+            r6Btn.IsEnabled = !busy && Editable;
+            advActions.Children.Add(r6Btn);
         }
 
-        if (operation != null)
-            actions.Children.Add(ActionButton(T("Cancel"), () => operation.Cancel()));
+        advBody.Children.Add(advActions);
+        var advExp = new Expander
+        {
+            Header = new TextBlock { Text = "Advanced Preparation Tools", Style = ResStyle("SectionTitleText") },
+            IsExpanded = false,
+            Margin = new Thickness(0, 4, 0, 8),
+            Content = advBody
+        };
+        Page.Children.Add(MakeCard(advExp, elevated: false, padding: new Thickness(18, 12, 18, 12)));
 
-        form.Children.Add(actions);
-        AddActivityExpander(form, expandIfActive: true);
+        AddActivityExpander(Page, expandIfActive: true);
     }
 
     // ==================== 03. GRAPHICS (COMPLETE RESTRUCTURING) ====================

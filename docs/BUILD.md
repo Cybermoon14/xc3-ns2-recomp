@@ -48,7 +48,7 @@ If you already have a local FFmpeg/libvpx/libvorbis/libogg media development kit
 
 1. **NXRT runtime (`weile10000/xc2-ns2-recomp`):** checkout commit `8f73e6044b2832d6418ec7a3a1552434c9d80c08` with its nested `third_party/fefw-recomp` submodule populated.
 2. **Static lifter (`weile10000/xc2-ns2-recomp`):** checkout commit `80620fe41f735471f03b67b99972a6233fe43557` with `nxrecomp` built.
-3. **NSO reader (`leitoga/XC3-PC-PORT`):** verified `recomp` source at `3a3253024d68035a188cae7f6b7edd92df08d1c0`.
+3. **NSO reader (`jmars125/xc3-recomp`):** verified `recomp` source at `3a3253024d68035a188cae7f6b7edd92df08d1c0`.
 4. **Graphics & compression source archives:** run the hash-verified downloader:
    ```powershell
    pwsh -File tools/prepare_m6_deps.ps1 -Output <graphics-deps-dir>

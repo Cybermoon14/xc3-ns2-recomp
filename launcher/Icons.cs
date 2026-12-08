@@ -56,6 +56,7 @@ internal static class Icons
     public const string Chip = "M7,7 H17 V17 H7 Z M9,3 V7 M15,3 V7 M9,17 V21 M15,17 V21 M3,9 H7 M3,15 H7 M17,9 H21 M17,15 H21";
     public const string External = "M14,4 H20 V10 M10,14 L20,4 M18,14 V19 H5 V6 H10";
     public const string Archive = "M4,5 H20 V9 H4 Z M6,9 V19 H18 V9 M10,13 H14";
+    public const string Clipboard = "M9,4 H15 V7 H9 Z M7,5 H5 V20 H19 V5 H17";
 
     private static SolidColorBrush B(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
 

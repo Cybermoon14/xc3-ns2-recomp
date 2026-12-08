@@ -85,16 +85,13 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 
 ## Installation Instructions
 
-1. **Obtain the source & prerequisites:** Clone this repository and install the documented Windows build prerequisites (`.NET 10 SDK`, `Python 3.11+`, `CMake`, `Ninja`, `clang-cl` / MSVC Build Tools, Windows SDK, pinned upstream `NXRT`/`nxrecomp` sources, media libraries, and `SPIRV-Tools`). See [docs/BUILD.md](docs/BUILD.md).
-2. **Build the launcher:**
-   ```powershell
-   dotnet build launcher/Ouroboros.csproj -c Release
-   ```
-3. **Prepare your authorized game input:** Open the launcher, navigate to **Installation**, and select either your authorized plaintext **NUP** package or an **extracted game directory** (`exefs` + `content`).
-4. **Verify & build locally:** Run **Inspect Source** to confirm Program ID `040074F013262001` (`3.0.0`), choose an output folder outside the original source, and run **Build from Source** with your local toolchain descriptor.
-5. **Play:** Once the local native link audit (`121,042` RELR) and shader validation pass, **Play** unlocks on the Home screen.
+1. **Download the Windows preview ZIP** (no manual launcher compilation required) or build from source (`dotnet build launcher/Ouroboros.csproj -c Release`).
+2. **Launch `xc3-launcher.exe`** and open the **Installation** tab.
+3. **Select your game source & destination:** Choose either your authorized plaintext **NUP** package (`Select NUP`) or an **extracted game directory** (`Select folder`, containing `exefs` + `content`), and pick a clean destination folder (~40 GiB free for NUP, ~8 GiB free for extracted dump).
+4. **Click `Install Game`:** The launcher verifies Program ID `040074F013262001` (`3.0.0`), checks disk space across affected drives, detects installed Windows build tools, asks for your explicit authorization before downloading any missing official build dependencies, compiles the runtime (`153` objects, `121,042` RELR), and prepares/validates all `30,776` required Vulkan 1.3 shaders automatically.
+5. **Play:** Once verified, **Play** unlocks automatically on the Home screen.
 
-For step-by-step instructions, see [docs/QUICKSTART.md](docs/QUICKSTART.md) and [docs/BUILD.md](docs/BUILD.md).
+For step-by-step instructions and host tool prerequisites, see [docs/QUICKSTART.md](docs/QUICKSTART.md) and [docs/BUILD.md](docs/BUILD.md).
 
 ---
 

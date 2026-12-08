@@ -12,12 +12,16 @@ param(
     [string]$ClangCl,
     [string]$MsvcRoot,
     [string]$SdkRoot,
-    [string]$SdkVersion
+    [string]$SdkVersion,
+    [string]$SdkInclude,
+    [string]$SdkLibrary,
+    [string]$SdkBin,
+    [switch]$Force
 )
 $ErrorActionPreference = "Stop"
 
 function DirectoryPath([string]$Path, [string]$Name) {
-    if (!(Test-Path -LiteralPath $Path -PathType Container)) { throw "Missing directory for $Name." }
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Container)) { throw "Missing directory for $Name ($Path)." }
     (Resolve-Path -LiteralPath $Path).Path
 }
 
@@ -45,30 +49,43 @@ if (!$MsvcRoot) {
     }
 }
 
-if (!$SdkRoot) {
-    foreach ($regPath in @(
-        "HKLM:/SOFTWARE/Microsoft/Windows Kits/Installed Roots",
-        "HKLM:/SOFTWARE/WOW6432Node/Microsoft/Windows Kits/Installed Roots"
-    )) {
-        $kits = Get-ItemProperty $regPath -ErrorAction SilentlyContinue
-        if ($kits -and $kits.KitsRoot10 -and (Test-Path -LiteralPath $kits.KitsRoot10 -PathType Container)) {
-            $SdkRoot = $kits.KitsRoot10
-            break
-        }
-    }
+if (!$SdkInclude -or !$SdkLibrary -or !$SdkBin) {
     if (!$SdkRoot) {
-        $fallbackKit = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10"
-        if (Test-Path -LiteralPath $fallbackKit -PathType Container) { $SdkRoot = $fallbackKit }
+        foreach ($regPath in @(
+            "HKLM:/SOFTWARE/Microsoft/Windows Kits/Installed Roots",
+            "HKLM:/SOFTWARE/WOW6432Node/Microsoft/Windows Kits/Installed Roots"
+        )) {
+            $kits = Get-ItemProperty $regPath -ErrorAction SilentlyContinue
+            if ($kits -and $kits.KitsRoot10 -and (Test-Path -LiteralPath $kits.KitsRoot10 -PathType Container)) {
+                $SdkRoot = $kits.KitsRoot10
+                break
+            }
+        }
+        if (!$SdkRoot) {
+            $fallbackKit = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10"
+            if (Test-Path -LiteralPath $fallbackKit -PathType Container) { $SdkRoot = $fallbackKit }
+        }
+        if (!$SdkRoot) { throw "Install an official Windows SDK or set -SdkRoot / -SdkInclude." }
     }
-    if (!$SdkRoot) { throw "Install an official Windows SDK or set -SdkRoot." }
+    if (!$SdkVersion) {
+        $incBase = Join-Path $SdkRoot "Include"
+        if (Test-Path -LiteralPath $incBase -PathType Container) {
+            $SdkVersion = Get-ChildItem -LiteralPath $incBase -Directory |
+                Where-Object { $_.Name -match "^10\.0\.\d+\.\d+$" } |
+                Sort-Object { [version]$_.Name } -Descending |
+                Where-Object { Test-Path -LiteralPath (Join-Path $SdkRoot "Lib/$($_.Name)/um/x64") -PathType Container } |
+                Select-Object -First 1 -ExpandProperty Name
+        }
+        if (!$SdkVersion) { throw "A complete Windows x64 SDK could not be found under $SdkRoot." }
+    }
+    if (!$SdkInclude) { $SdkInclude = Join-Path $SdkRoot "Include/$SdkVersion" }
+    if (!$SdkLibrary) { $SdkLibrary = Join-Path $SdkRoot "Lib/$SdkVersion" }
+    if (!$SdkBin) { $SdkBin = Join-Path $SdkRoot "bin/$SdkVersion/x64" }
 }
-if (!$SdkVersion) {
-    $SdkVersion = Get-ChildItem -LiteralPath (Join-Path $SdkRoot "Include") -Directory |
-        Where-Object { $_.Name -match "^10\.0\.\d+\.\d+$" } |
-        Sort-Object { [version]$_.Name } -Descending |
-        Where-Object { Test-Path -LiteralPath (Join-Path $SdkRoot "Lib/$($_.Name)/um/x64") -PathType Container } |
-        Select-Object -First 1 -ExpandProperty Name
-    if (!$SdkVersion) { throw "A complete Windows x64 SDK could not be found." }
+
+if (!$Validator -and $env:VULKAN_SDK) {
+    $sdkValidator = Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe"
+    if (Test-Path -LiteralPath $sdkValidator -PathType Leaf) { $Validator = $sdkValidator }
 }
 
 $directories = [ordered]@{
@@ -76,15 +93,10 @@ $directories = [ordered]@{
     VcInclude = Join-Path $MsvcRoot "include"
     VcLibrary = Join-Path $MsvcRoot "lib/x64"
     VcBin = Join-Path $MsvcRoot "bin/Hostx64/x64"
-    SdkInclude = Join-Path $SdkRoot "Include/$SdkVersion"
-    SdkLibrary = Join-Path $SdkRoot "Lib/$SdkVersion"
-    SdkBin = Join-Path $SdkRoot "bin/$SdkVersion/x64"
+    SdkInclude = $SdkInclude
+    SdkLibrary = $SdkLibrary
+    SdkBin = $SdkBin
 }
-if (!$Validator -and $env:VULKAN_SDK) {
-    $sdkValidator = Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe"
-    if (Test-Path -LiteralPath $sdkValidator -PathType Leaf) { $Validator = $sdkValidator }
-}
-
 $executables = [ordered]@{
     Translator = ExecutablePath $Translator "spirv_harness"
     Validator = ExecutablePath $Validator "spirv-val"
@@ -105,12 +117,11 @@ foreach ($name in $executables.Keys) {
 foreach ($entry in @("lib/avcodec.lib","lib/vpx.lib","lib/vorbis.lib","lib/ogg.lib","bin/avcodec-63.dll")) {
     if (!(Test-Path -LiteralPath (Join-Path $paths.Media $entry) -PathType Leaf)) { throw "Missing media development input: $entry." }
 }
-if (Test-Path -LiteralPath $Output) { throw "Select a new descriptor path." }
+$outFull = [IO.Path]::GetFullPath($Output)
+if ((Test-Path -LiteralPath $outFull) -and !$Force) { throw "Select a new descriptor path (or pass -Force to update)." }
+New-Item -ItemType Directory -Path (Split-Path -Parent $outFull) -Force | Out-Null
 $json = [ordered]@{ paths = $paths; sha256 = $hashes } | ConvertTo-Json -Depth 4
-$stream = [IO.File]::Open([IO.Path]::GetFullPath($Output), [IO.FileMode]::CreateNew)
-try {
-    $writer = [IO.StreamWriter]::new($stream, [Text.UTF8Encoding]::new($false))
-    try { $writer.WriteLine($json) }
-    finally { $writer.Dispose() }
-} finally { $stream.Dispose() }
-Get-Item -LiteralPath $Output
+$tmp = "$outFull.tmp"
+[IO.File]::WriteAllText($tmp, $json + "`n", [Text.UTF8Encoding]::new($false))
+Move-Item -LiteralPath $tmp -Destination $outFull -Force
+Get-Item -LiteralPath $outFull

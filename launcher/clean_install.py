@@ -81,8 +81,32 @@ def read_toolchain(path):
     return resolved
 
 
-def native_environment(tools):
+def safe_compile_jobs():
+    """Clamp parallel C++ compile jobs according to host physical RAM (max 2 on 16 GB hosts)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            stat = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                gib = stat.ullTotalPhys / (1024 ** 3)
+                return 1 if gib < 13.0 else 2
+    except Exception:
+        pass
+    return 2
+
+
+def native_environment(tools, temp_dir=None):
     env = os.environ.copy()
+    if temp_dir is not None:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        env["TMP"] = str(temp_dir)
+        env["TEMP"] = str(temp_dir)
     env["INCLUDE"]=os.pathsep.join(str(p) for p in [tools["VcInclude"],*(tools["SdkInclude"]/name
                                                   for name in ("ucrt","um","shared","winrt"))])
     env["LIB"]=os.pathsep.join(str(p) for p in [tools["VcLibrary"],tools["SdkLibrary"]/"ucrt/x64",tools["SdkLibrary"]/"um/x64"])
@@ -195,12 +219,15 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     owner=dest/"source-install.json"
     if dest.exists() and not owner.is_file():
         pre_staged = source.is_file() and (dest / "game-input/prepared/preparation.json").is_file()
-        allowed = {".standalone.lock", "game-input"} if pre_staged else {".standalone.lock"}
+        allowed = {".standalone.lock", "_toolchain", "logs", ".tmp"}
+        if pre_staged:
+            allowed.add("game-input")
         if pre_staged and (dest / "shaders/extracted/extraction_checkpoint.json").is_file():
             allowed.add("shaders")
         if any(path.name not in allowed for path in dest.iterdir()):
             raise ValueError("Choose a new directory or resume a source installation.")
     dest.mkdir(parents=True,exist_ok=True)
+    print("[STAGE 1/6] Verify Game Data", flush=True)
     info=backend.validate(source)
     identity={key:str(value) for key,value in tools.items()}
     fingerprint={"source":str(source.resolve()),"kind":info["kind"],"toolchain":identity,
@@ -210,6 +237,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     if owner.is_file() and json.loads(owner.read_text(encoding="utf-8")) != fingerprint:
         raise ValueError("The source or tool manifest changed since this installation was prepared.")
     atomically_write_json(owner, fingerprint)
+    print("[STAGE 2/6] Prepare Game Data", flush=True)
     inputs=dest/"game-input"
     inputs.mkdir(exist_ok=True)
     game=backend.prepare(source,inputs)
@@ -229,7 +257,9 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     from preflight import generate_manifest
     manifest = audit / "module-map.csv"
     generate_manifest(Path(exe_fs), backend.MODULES, manifest)
-    env = native_environment(tools)
+    env = native_environment(tools, temp_dir=dest / ".tmp")
+    jobs = safe_compile_jobs()
+    print(f"Parallel compilation limit: {jobs} job(s) (memory-safe).", flush=True)
 
     checkpoints = dest / "checkpoints.json"
     records = json.loads(checkpoints.read_text(encoding="utf-8")) if checkpoints.is_file() else {}
@@ -270,11 +300,14 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
         atomically_write_json(checkpoints, records)
 
     cpu_receipt = cpu / "objects/build_manifest.json"
+    print("[STAGE 3/6] Prepare Native Code", flush=True)
     work("Lift and compile authorized CPU modules", [sys.executable, "-B", source_root/"launcher"/CPU,
-         "--exefs",exe_fs,"--backend",tools["Lifter"],"--out",cpu,"--clang-cl",tools["ClangCl"],"--manifest",manifest],
+         "--exefs",exe_fs,"--backend",tools["Lifter"],"--out",cpu,"--clang-cl",tools["ClangCl"],"--manifest",manifest,
+         "--jobs",str(jobs)],
          [cpu_receipt, cpu/"module_table.inc"], dependencies=[manifest],
          tools_source=[source_root/"launcher"/CPU, source_root/"scripts/build_lifted_r3.py",
                        source_root/"tools/lift_profile.py"], object_outputs=True)
+    print("[STAGE 4/6] Compile Runtime", flush=True)
     native_args = [tools["PowerShell"],"-NoProfile","-File",
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
                    "-GraphicsSources",tools["Graphics"],"-Validator",tools["Validator"],"-ClangCl",tools["ClangCl"],
@@ -299,6 +332,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     if stop_after_link:
         return {"mode":"link-checkpoint","playable":False,"exe":str(compiled),
                 "exe_sha256":digest(compiled),"relr":str(audit/"relr.tsv")}
+    print("[STAGE 5/6] Prepare Shaders", flush=True)
     shader_args = [sys.executable,"-B",source_root/"launcher"/SHADERS,
                    "--content",content,"--exefs",exe_fs,"--output",shaders,"--translator",tools["Translator"],
                    "--validator",tools["Validator"]]
@@ -310,6 +344,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                        source_root/"launcher/shader-reference-exclusions.json",
                        source_root/"tools/shader_parity.py", source_root/"tools/extract_xc3_shader_containers.py",
                        source_root/"tools/translate_r4_incremental.py"])
+    print("[STAGE 6/6] Verify Installation", flush=True)
     corpus=json.loads((shaders/"SHADER_BUILD.json").read_text(encoding="utf-8"))
     from shader_parity import EXCLUSIONS_SHA256, REFERENCE_SHA256, reference, required_reference
     from stage_r4_candidate import packed_index

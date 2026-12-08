@@ -534,6 +534,8 @@ public partial class MainWindow : Window
         if (tab == "Graphics" && !gfxDirty) LoadGraphicsDraft();
         Build();
         Viewport.ScrollToTop();
+        if (tab == "Installation" && depStatus == null && !depCheckBusy && !installFlowActive)
+            _ = CheckDependenciesAsync();
     }
 
     private void SaveVisualWithPopup(string path, ComboBox combo)
@@ -605,6 +607,10 @@ public partial class MainWindow : Window
         Navigation.Children.Clear();
         Page.Children.Clear();
         logControl = null;
+        stageControl = null;
+        opControl = null;
+        elapsedControl = null;
+        progressControl = null;
         activeResolutionCombo = null;
 
         var healthText = T(Health);
@@ -725,20 +731,38 @@ public partial class MainWindow : Window
     {
         if (!Editable || args.Any(string.IsNullOrWhiteSpace))
         {
-            Status(T("Start by checking your authorized 3.0.0 game data."), error: true);
+            var msg = AnyGame()
+                ? "Close Xenoblade Chronicles 3 before running preparation tasks."
+                : T("Start by checking your authorized 3.0.0 game data.");
+            SetInstallError(command, msg, -1, msg, SuggestFixForError(msg));
             return null;
         }
+        var pythonExe = ResolvePythonExecutable();
+        if (!File.Exists(paths.Worker))
+        {
+            SetInstallError(command, "Preparation worker script is missing.", -1,
+                $"Expected worker at: {paths.Worker}", "Re-extract the complete preview ZIP archive.");
+            return null;
+        }
+
         operation = new CancellationTokenSource();
         var token = operation.Token;
         var cancelFile = Path.Combine(Path.GetTempPath(), "ouroboros-cancel-" + Guid.NewGuid().ToString("N"));
-        log.Clear();
+        if (!installFlowActive)
+        {
+            log.Clear();
+            lastInstallError = null;
+            StartElapsedTimer();
+        }
         statusText = "";
         statusIsError = false;
         Build();
+        AppendPersistentLog($"=== WORKER START: {command} {string.Join(" ", args)} ===");
         try
         {
-            var setup = new ProcessStartInfo(paths.Python)
+            var setup = new ProcessStartInfo(pythonExe)
             {
+                WorkingDirectory = AppContext.BaseDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
@@ -754,26 +778,50 @@ public partial class MainWindow : Window
             setup.ArgumentList.Add(command);
             foreach (var arg in args) setup.ArgumentList.Add(arg);
 
-            using var task = Process.Start(setup) ?? throw new IOException("Cannot start the preparation worker.");
-            using var cancel = token.Register(() => File.WriteAllText(cancelFile, "cancel"));
+            using var task = Process.Start(setup) ?? throw new IOException($"Cannot start Python worker ({pythonExe}).");
+            using var cancel = token.Register(() => { try { File.WriteAllText(cancelFile, "cancel"); } catch { } });
             var errors = task.StandardError.ReadToEndAsync();
             string? last = null;
             while (await task.StandardOutput.ReadLineAsync() is { } line)
             {
                 last = line;
-                if (log.Length < 50000) log.AppendLine(line);
+                AppendPersistentLog(line);
+                if (log.Length < 60000) log.AppendLine(line);
                 if (logControl != null) { logControl.Text = log.ToString(); logControl.ScrollToEnd(); }
+                UpdateLiveProgressFromLine(line);
             }
             await task.WaitForExitAsync();
-            var details = await errors;
-            if (token.IsCancellationRequested) { statusText = T("Cancel"); return null; }
-            if (task.ExitCode != 0 || last == null) { ReportError(details.Trim()); return null; }
+            var details = (await errors).Trim();
+            if (!string.IsNullOrEmpty(details)) AppendPersistentLog("STDERR:\n" + details);
+            if (token.IsCancellationRequested)
+            {
+                statusText = "Operation canceled safely.";
+                statusIsError = false;
+                return null;
+            }
+            if (task.ExitCode != 0 || last == null)
+            {
+                var errDetail = string.IsNullOrWhiteSpace(details) ? (last ?? "Process exited without output.") : details;
+                var firstLine = errDetail.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Worker failed.";
+                SetInstallError(
+                    string.IsNullOrWhiteSpace(installCurrentStage) ? $"Worker ({command})" : installCurrentStage,
+                    firstLine,
+                    task.ExitCode,
+                    errDetail,
+                    SuggestFixForError(errDetail),
+                    command == "build-install" ? () => InstallGameAsync(authorizedProvision: true) : null);
+                return null;
+            }
 
             using var document = JsonDocument.Parse(last);
             statusText = command == "validate" ? T("Verified XC3 3.0.0 · 040074F013262001") : "";
             statusIsError = false;
             if (command == "validate" && document.RootElement.TryGetProperty("resident_bytes", out var size) && size.GetInt64() > 0)
+            {
+                validatedResidentBytes = size.GetInt64();
+                validatedKind = document.RootElement.TryGetProperty("kind", out var ke) ? ke.GetString() : "nup";
                 statusText += " · " + (size.GetInt64() / 1073741824d).ToString("0.00", CultureInfo.CurrentCulture) + " GiB";
+            }
             if (command is "verify" or "repair")
             {
                 var healthVal = document.RootElement.GetProperty("health").GetString() ?? "";
@@ -785,12 +833,18 @@ public partial class MainWindow : Window
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
         {
-            ReportError(e.Message);
+            SetInstallError(
+                string.IsNullOrWhiteSpace(installCurrentStage) ? $"Worker ({command})" : installCurrentStage,
+                e.Message,
+                -1,
+                e.ToString(),
+                SuggestFixForError(e.Message));
             return null;
         }
         finally
         {
             if (File.Exists(cancelFile)) File.Delete(cancelFile);
+            if (!installFlowActive) StopElapsedTimer();
             operation.Dispose();
             operation = null;
             Build();
