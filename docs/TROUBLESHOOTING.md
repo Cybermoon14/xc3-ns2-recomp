@@ -23,3 +23,7 @@
 ## Exporting Diagnostics Safely
 - Use the launcher's **Diagnostics** page to export a local report.
 - Always inspect exported logs before attaching them to a GitHub Issue and remove personal paths, usernames, or private details. Never attach saves, keys, or game binaries.
+
+## Portable Python dependencies
+
+The portable installer checks its bundled Python libraries and the pinned nxrecomp source before preparing game data. If a preview reports a missing Python dependency, extract the entire updated ZIP into a launcher directory. In Installation, select the same game source and installation destination. The installer reuses a matching verified game-data checkpoint and the existing toolchain descriptor. Keep the existing installation data and the `_toolchain` directory in place.

@@ -779,6 +779,8 @@ public partial class MainWindow : Window
                 setup.Environment["PATH"] = bundledSpvBin + Path.PathSeparator + currentPath;
             }
             setup.ArgumentList.Add("-B");
+            setup.ArgumentList.Add("-X");
+            setup.ArgumentList.Add("utf8");
             setup.ArgumentList.Add(paths.Worker);
             setup.ArgumentList.Add("--cancel");
             setup.ArgumentList.Add(cancelFile);

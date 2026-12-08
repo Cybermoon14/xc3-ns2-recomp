@@ -15,7 +15,6 @@ import time
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SOURCE / "launcher"), str(SOURCE / "tools")]
 from audit_nup import Nup, describe_exefs
-from stage_m4_content import stage
 from maintenance import managed, manage_saves, redact, remove_artwork
 from win_process import ProcessEnumerationError, is_process_running
 
@@ -154,9 +153,13 @@ def prepare(source,dest):
     if receipt.is_file():
         status=json.loads(receipt.read_text(encoding="utf-8"))
         require(status["source_toc_sha256"]==info["source_toc_sha256"],"Destination was prepared from a different NUP.")
-        return validate_extracted(ready)
+        result = validate_extracted(ready)
+        print("Reusing verified game data checkpoint.", flush=True)
+        return result
     require(dest.is_dir() and not any(dest.iterdir()),"Choose an empty preparation directory.")
     require(shutil.disk_usage(dest).free >= info["resident_bytes"]+(64<<20),"Insufficient space for verified content.")
+    from stage_m4_content import stage
+
     with tempfile.TemporaryDirectory(dir=dest,prefix=".prepare-") as work:
         scratch=Path(work)
         exefs=scratch/"exefs"

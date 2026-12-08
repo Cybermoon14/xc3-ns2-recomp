@@ -262,6 +262,9 @@ public partial class MainWindow
     {
         var lower = (detail ?? "").ToLowerInvariant();
 
+        if (lower.Contains("python dependency preflight") || lower.Contains("modulenotfounderror"))
+            return new("Missing Python Dependency", "Extract the complete updated preview ZIP into a launcher folder, then retry using the same game source and installation destination. Keep the existing _toolchain directory.");
+
         // 1. Genuine Missing Python (ONLY when process spawn failed for python, NEVER when Python printed a traceback!)
         if (launchException is Win32Exception && lower.Contains("python"))
             return new("Missing Python", "Re-extract the complete release ZIP (which bundles portable Python 3.11 under toolchain\\python) or verify python.exe is accessible.");

@@ -2,7 +2,6 @@
 import argparse
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +11,7 @@ import time
 from preflight import BASES, plan
 
 
-def tool_commit(path):
+def tool_commit(path, git="git"):
     stamp = Path(path) / ".ouroboros-pinned-commit.json"
     if stamp.is_file():
         meta = json.loads(stamp.read_text(encoding="utf-8"))
@@ -24,7 +23,7 @@ def tool_commit(path):
             if not target.is_file() or hash_file(target) != expected:
                 raise ValueError(f"pinned nxrecomp file modified or missing: {rel}")
         return str(meta["commit"])
-    common = ["git", "-C", str(path)]
+    common = [str(git), "-C", str(path)]
     result = subprocess.run(common + ["rev-parse", "HEAD"], check=True, capture_output=True)
     diff = subprocess.run(common + ["status", "--porcelain", "--untracked-files=no", "--", "."],
                           check=True, capture_output=True)
@@ -38,6 +37,11 @@ def hash_file(path):
     with path.open("rb") as stream:
         from hashlib import file_digest
         return file_digest(stream, "sha256").hexdigest()
+
+
+def lifter_command(backend, *args):
+    bootstrap = Path(__file__).resolve().with_name("nxrecomp_bootstrap.py")
+    return [sys.executable, "-I", "-B", "-X", "utf8", str(bootstrap), str(backend.resolve()), *args]
 
 
 def generate(root, entry, exefs, backend, workers):
@@ -56,18 +60,15 @@ def generate(root, entry, exefs, backend, workers):
     if destination.exists():
         raise ValueError(f"output directory already exists without a manifest: {destination}")
 
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(backend.resolve())
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
     shards = {"main": 64, "rtld": 2}.get(name, 16)
     with tempfile.TemporaryDirectory(dir=root, prefix=f".{name}-") as scratch:
         output = Path(scratch) / "out"
         with (Path(scratch) / "lift.log").open("w", encoding="utf-8") as stream:
-            result = subprocess.run([sys.executable, "-m", "nxrecomp", "lift", str(exefs / name),
-                                     str(output), "--name", name, "--base", hex(entry["base"]),
+            command = lifter_command(backend, "lift", str(exefs / name), str(output),
+                                     "--name", name, "--base", hex(entry["base"]),
                                      "--index", str(entry["index"]), "--kind", "nso",
-                                     "--jobs", str(workers), "--shards", str(shards)],
-                                    env=env, stdout=stream, stderr=subprocess.STDOUT)
+                                     "--jobs", str(workers), "--shards", str(shards))
+            result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
         log = (Path(scratch) / "lift.log").read_text(encoding="utf-8", errors="replace")
         print(log, end="", flush=True)
         result.check_returncode()

@@ -57,7 +57,7 @@ if (!(Test-Path -LiteralPath (Join-Path $pyDir "python.exe") -PathType Leaf)) {
     New-Item -ItemType Directory -Path $pyDir -Force | Out-Null
     & tar.exe -xf $pyDl.Path -C $pyDir
     if ($LASTEXITCODE -ne 0) { throw "Failed extracting portable Python." }
-    # Enable site-packages & parent directory resolution in python311._pth
+    # Include only the bundled Python runtime and its local package directory.
     $pthFile = Join-Path $pyDir "python311._pth"
     $pthBody = "python311.zip`n.`nLib/site-packages`nimport site`n"
     [IO.File]::WriteAllText($pthFile, $pthBody, [Text.UTF8Encoding]::new($false))

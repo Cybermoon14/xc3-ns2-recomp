@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
 DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES runtime-defaults".split())
-TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe".split())
+TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
@@ -27,6 +27,7 @@ REQUIRED = (
     "runtime/first_boot/controller_prompts.cpp", "runtime/first_boot/xc3_play_ui.cpp",
     "scripts/build_lifted_r3.py", "scripts/train_r3_pgo.py",
     "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp",
+    "tools/lift_profile.py", "tools/nxrecomp_bootstrap.py",
     "tools/m4_relocations.py", "tools/shader_parity.py", "tools/translate_r4_incremental.py",
     "docs/QUICKSTART.md", "docs/BUILD.md", "docs/runtime-defaults.ini",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "CREDITS.md", "CODE_PROVENANCE.md", "README.md",
@@ -92,6 +93,11 @@ def package(release,export,archive,portable_toolchain=None):
         deps_src = tc_dst / "DEPENDENCIES.json"
         if deps_src.is_file():
             shutil.move(str(deps_src), str(release / "DEPENDENCIES.json"))
+        subprocess.run([
+            str((tc_dst / "python/python.exe").resolve()), "-I", "-B", "-X", "utf8",
+            str((release / "tools/nxrecomp_bootstrap.py").resolve()), str((tc_dst / "recomp/lifter").resolve()),
+            "--preflight",
+        ], check=True)
         bundled_portable = True
     for pdb in list(release.rglob("*.pdb")):
         pdb.unlink()

@@ -206,11 +206,30 @@ def restore_source_file(root, name, manifest):
     return True
 
 
+def verify_python_toolchain(tools):
+    from build_inputs import LIFTER
+    from lift_profile import lifter_command, tool_commit
+
+    lifter = tools["Lifter"]
+    try:
+        revision = tool_commit(lifter, tools.get("Git", "git"))
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"Python dependency preflight: could not verify the pinned nxrecomp source: {exc}") from exc
+    if revision != LIFTER:
+        raise ValueError("Python dependency preflight: unsupported pinned nxrecomp revision.")
+    result = subprocess.run(lifter_command(lifter, "--preflight"), capture_output=True,
+                            encoding="utf-8", errors="replace")
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "Python dependency preflight failed. Check the portable toolchain.")
+    print("Verified portable Python dependencies and pinned nxrecomp.", flush=True)
+
+
 def install_from_source(source, dest, descriptor, backend, stop_after_link=False):
     source, dest, descriptor = source.resolve(), dest.resolve(), descriptor.resolve()
     if source.is_dir() and dest.is_relative_to(source):
         raise ValueError("Use an installation directory outside the original source.")
     tools = read_toolchain(descriptor)
+    verify_python_toolchain(tools)
     dest.mkdir(parents=True, exist_ok=True)
     with lock_directory(dest):
         return prepare_installation(source, dest, descriptor, tools, backend, stop_after_link)
@@ -304,12 +323,13 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
 
     cpu_receipt = cpu / "objects/build_manifest.json"
     print("[STAGE 3/6] Prepare Native Code", flush=True)
-    work("Lift and compile authorized CPU modules", [sys.executable, "-B", source_root/"launcher"/CPU,
+    work("Lift and compile authorized CPU modules", [sys.executable, "-B", "-X", "utf8", source_root/"launcher"/CPU,
          "--exefs",exe_fs,"--backend",tools["Lifter"],"--out",cpu,"--clang-cl",tools["ClangCl"],"--manifest",manifest,
          "--jobs",str(jobs)],
          [cpu_receipt, cpu/"module_table.inc"], dependencies=[manifest],
          tools_source=[source_root/"launcher"/CPU, source_root/"scripts/build_lifted_r3.py",
-                       source_root/"tools/lift_profile.py"], object_outputs=True)
+                       source_root/"tools/lift_profile.py",
+                       source_root/"tools/nxrecomp_bootstrap.py"], object_outputs=True)
     print("[STAGE 4/6] Compile Runtime", flush=True)
     native_args = [tools["PowerShell"],"-NoProfile","-ExecutionPolicy","Bypass","-File",
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
