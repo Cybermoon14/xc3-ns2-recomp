@@ -218,16 +218,6 @@ Third-party libraries, upstream components, and runtime notices retain their res
 
 ---
 
-## ☕ Buy Me a Coffee
-
-If you enjoy Project Ouroboros and would like to support its continued development, consider buying me a coffee!
-
-Donations are entirely voluntary. There are no paywalls, exclusive features, or early-access builds. The project remains free for everyone.
-
-Thank you for your support!
-
----
-
 ## Legal Notice
 
 Project Ouroboros is an independent, unofficial project focused on interoperability and game preservation. It is not affiliated with, endorsed by, or sponsored by **Nintendo** or **MONOLITH SOFT**.
