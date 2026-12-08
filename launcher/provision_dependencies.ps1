@@ -1,4 +1,4 @@
-﻿# Detect host build prerequisites and provision pinned official upstream dependencies into -DepsRoot.
+﻿# Detect bundled portable toolchain + host prerequisites and provision missing official dependencies into -DepsRoot.
 [CmdletBinding()]
 param(
     [string]$DepsRoot,
@@ -11,8 +11,11 @@ param(
     [switch]$Json
 )
 $ErrorActionPreference = "Stop"
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+$BundledRoot = Join-Path $RepoRoot "toolchain"
+
 $PinnedNxrtRepo = "https://github.com/weile10000/xc2-ns2-recomp.git"
 $PinnedNxrtCommit = "8f73e6044b2832d6418ec7a3a1552434c9d80c08"
 $PinnedLifterCommit = "80620fe41f735471f03b67b99972a6233fe43557"
@@ -21,10 +24,37 @@ $PinnedNsoCommit = "3a3253024d68035a188cae7f6b7edd92df08d1c0"
 
 $WinSdkVersion = "10.0.26100.4948"
 $WinSdkDirVer = "10.0.26100.0"
+
+# Official Microsoft VS 2022 channel VSIX payloads for MSVC 14.44 CRT headers, x64 libs, and linker (SHA-256 pinned)
+$MsvcVsixPkgs = @(
+    @{
+        Id   = "crt_headers"
+        Name = "Microsoft.VC.14.44.17.14.CRT.Headers.base.vsix"
+        Url  = "https://download.visualstudio.microsoft.com/download/pr/c610cd8c-801b-44b8-a80a-82cc382aeb43/852382a9aa73502b7849c1bcadfb603ba7175c4e8b60e6aba03c7de711d4ece5/Microsoft.VC.14.44.17.14.CRT.Headers.base.vsix"
+        Sha  = "852382a9aa73502b7849c1bcadfb603ba7175c4e8b60e6aba03c7de711d4ece5"
+    },
+    @{
+        Id   = "crt_x64_desktop"
+        Name = "Microsoft.VC.14.44.17.14.CRT.x64.Desktop.base.vsix"
+        Url  = "https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a/Microsoft.VC.14.44.17.14.CRT.x64.Desktop.base.vsix"
+        Sha  = "f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a"
+    },
+    @{
+        Id   = "tools_x64"
+        Name = "Microsoft.VC.14.44.17.14.Tools.HostX64.TargetX64.base.vsix"
+        Url  = "https://download.visualstudio.microsoft.com/download/pr/68398668-2749-47a9-a7be-0f777acfa4bf/fb0eb9097fcac86ae264917fa543aecb6ab88c6656f29d912de56bfde802c541/Microsoft.VC.14.44.17.14.Tools.HostX64.TargetX64.base.vsix"
+        Sha  = "fb0eb9097fcac86ae264917fa543aecb6ab88c6656f29d912de56bfde802c541"
+    }
+)
+
 $SpirvPkg = @{
     Name = "mingw-w64-ucrt-x86_64-spirv-tools-3~1.4.363.0-1-any.pkg.tar.zst"
     Url  = "https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-spirv-tools-3~1.4.363.0-1-any.pkg.tar.zst"
     Sha  = "d31d67fe918aeee21d1e930fd96360856a60146d23094e4ae8baf071a4049aaa"
+}
+$GlslangPkg = @{
+    Name = "glslang-16.7.0-windows-x86_64-release.zip"
+    Url  = "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip"
 }
 $MsysMediaPkgs = @(
     @{ Id="libvpx";        Name="mingw-w64-ucrt-x86_64-libvpx-1.17.0-1-any.pkg.tar.zst";        Sha="8ff6919dbb88ea26ce28d22fd81d6f0d6e200cf56a4dd81ffc2d33124fe98024" },
@@ -32,7 +62,7 @@ $MsysMediaPkgs = @(
     @{ Id="libogg";        Name="mingw-w64-ucrt-x86_64-libogg-1.3.6-1-any.pkg.tar.zst";        Sha="110a34239e8f122da15e041b2601e2f3c6d4c909d738bdf978700601e0f64449" },
     @{ Id="libwinpthread"; Name="mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r777.g38da246f8-1-any.pkg.tar.zst"; Sha="742c7fedbc9b519dca35186e19bd657ff5204b2b76f135bdcb9de1387ab0f146" }
 )
-$FfmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+$FfmpegUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-08-12-40/ffmpeg-N-129650-g2b5f17425f-win64-gpl-shared.zip"
 
 function Find-Exe([string[]]$Candidates) {
     foreach ($item in $Candidates) {
@@ -40,26 +70,28 @@ function Find-Exe([string[]]$Candidates) {
         if (Test-Path -LiteralPath $item -PathType Leaf) {
             return (Resolve-Path -LiteralPath $item).Path
         }
-        $cmd = Get-Command $item -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($cmd -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
-            return (Resolve-Path -LiteralPath $cmd.Source).Path
+        if ($item -notmatch '[\\/]') {
+            $cmd = Get-Command $item -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cmd -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf) -and $cmd.Source -notmatch 'WindowsApps') {
+                return (Resolve-Path -LiteralPath $cmd.Source).Path
+            }
         }
     }
     return $null
 }
 
-function Download-Checked([string]$Url, [string]$Dest, [string]$ExpectedSha256 = "") {
+function Download-Checked([string]$Url, [string]$Dest, [string]$ExpectedSha256 = "", [string]$ExpectedSha512Base64 = "") {
     New-Item -ItemType Directory -Path (Split-Path -Parent $Dest) -Force | Out-Null
     if (Test-Path -LiteralPath $Dest -PathType Leaf) {
-        if (!$ExpectedSha256 -or ((Get-FileHash -LiteralPath $Dest -Algorithm SHA256).Hash -ieq $ExpectedSha256)) {
-            return
-        }
+        $ok = $true
+        if ($ExpectedSha256) { $ok = ((Get-FileHash -LiteralPath $Dest -Algorithm SHA256).Hash -ieq $ExpectedSha256) }
+        if ($ok) { return }
         Remove-Item -LiteralPath $Dest -Force
     }
     $part = "$Dest.part"
     Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
     Write-Host "[provision] Downloading $Url ..."
-    & curl.exe --fail --silent --show-error --location --retry 3 --connect-timeout 20 -o $part $Url
+    & curl.exe --fail --silent --show-error --location --retry 3 --connect-timeout 25 -o $part $Url
     if ($LASTEXITCODE -ne 0) { throw "Download failed for $Url (curl exit $LASTEXITCODE)." }
     if ($ExpectedSha256) {
         $got = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -68,13 +100,22 @@ function Download-Checked([string]$Url, [string]$Dest, [string]$ExpectedSha256 =
             throw "SHA-256 mismatch for $(Split-Path -Leaf $Dest): expected $ExpectedSha256, got $got."
         }
     }
+    if ($ExpectedSha512Base64) {
+        $sha = [System.Security.Cryptography.SHA512]::Create()
+        try {
+            $fs = [IO.File]::OpenRead($part)
+            try { $got512 = [Convert]::ToBase64String($sha.ComputeHash($fs)) } finally { $fs.Dispose() }
+        } finally { $sha.Dispose() }
+        if ($got512 -ne $ExpectedSha512Base64.Trim()) {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            throw "SHA-512 mismatch for $(Split-Path -Leaf $Dest)."
+        }
+    }
     Move-Item -LiteralPath $part -Destination $Dest -Force
 }
 
-function Detect-HostTools([string]$Root) {
-    $vsInstall = $null
-    $msvcRoot = $null
-    $clangCl = $null
+function Find-MsvcRoot([string]$Root) {
+    # 1. Existing Visual Studio Build Tools on host
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
     if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
         $vsInstall = (& $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
@@ -83,16 +124,45 @@ function Detect-HostTools([string]$Root) {
             if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
                 $vcVer = (Get-Content -LiteralPath $versionFile -Raw).Trim()
                 $candidateMsvc = Join-Path $vsInstall "VC/Tools/MSVC/$vcVer"
-                if (Test-Path -LiteralPath $candidateMsvc -PathType Container) { $msvcRoot = $candidateMsvc }
+                if ((Test-Path -LiteralPath (Join-Path $candidateMsvc "include/vcruntime.h") -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $candidateMsvc "lib/x64/libcmt.lib") -PathType Leaf)) {
+                    return (Resolve-Path -LiteralPath $candidateMsvc).Path
+                }
             }
-            $vsClang = Join-Path $vsInstall "VC/Tools/Llvm/x64/bin/clang-cl.exe"
-            if (Test-Path -LiteralPath $vsClang -PathType Leaf) { $clangCl = $vsClang }
         }
     }
-    if (!$clangCl) {
-        $clangCl = Find-Exe @("clang-cl.exe", "C:\Program Files\LLVM\bin\clang-cl.exe")
+    # 2. Provisioned official MSVC inside DepsRoot
+    if ($Root) {
+        $vcBase = Join-Path $Root "msvc/Contents/VC/Tools/MSVC"
+        if (Test-Path -LiteralPath $vcBase -PathType Container) {
+            $dir = Get-ChildItem -LiteralPath $vcBase -Directory | Sort-Object Name -Descending | Where-Object {
+                (Test-Path -LiteralPath (Join-Path $_.FullName "include/vcruntime.h") -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $_.FullName "lib/x64/libcmt.lib") -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $_.FullName "bin/Hostx64/x64/link.exe") -PathType Leaf)
+            } | Select-Object -First 1
+            if ($dir) { return $dir.FullName }
+        }
     }
+    return $null
+}
 
+function Detect-HostTools([string]$Root) {
+    $hasBundled = Test-Path -LiteralPath $BundledRoot -PathType Container
+
+    $msvcRoot = Find-MsvcRoot -Root $Root
+
+    # Prefer bundled portable LLVM clang-cl, then Visual Studio LLVM, then host LLVM
+    $clangCandidates = @()
+    if ($hasBundled) { $clangCandidates += (Join-Path $BundledRoot "llvm/bin/clang-cl.exe") }
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $vsInstall = (& $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+        if ($vsInstall) { $clangCandidates += (Join-Path $vsInstall "VC/Tools/Llvm/x64/bin/clang-cl.exe") }
+    }
+    $clangCandidates += @("clang-cl.exe", "C:\Program Files\LLVM\bin\clang-cl.exe")
+    $clangCl = Find-Exe $clangCandidates
+
+    # Windows SDK: host Windows Kits -> provisioned DepsRoot/winsdk
     $sdkRoot = $null; $sdkVer = $null; $sdkInclude = $null; $sdkLibrary = $null; $sdkBin = $null
     foreach ($regPath in @(
         "HKLM:/SOFTWARE/Microsoft/Windows Kits/Installed Roots",
@@ -123,7 +193,6 @@ function Detect-HostTools([string]$Root) {
             $sdkBin = Join-Path $sdkRoot "bin/$sdkVer/x64"
         }
     }
-    # Check provisioned NuGet Windows SDK inside DepsRoot if system SDK is incomplete
     if (!$sdkInclude -and $Root) {
         $nuInc = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp/c/Include/$WinSdkDirVer"
         $nuLib = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp.x64/c"
@@ -137,10 +206,67 @@ function Detect-HostTools([string]$Root) {
         }
     }
 
+    # Portable-first tool discovery (prefer bundled toolchain/ before host PATH)
+    $pythonCandidates = @()
+    if ($hasBundled) { $pythonCandidates += (Join-Path $BundledRoot "python/python.exe") }
+    $pythonCandidates += @(
+        "python.exe",
+        (Join-Path $env:LOCALAPPDATA "Programs/Python/Python311/python.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs/Python/Python312/python.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs/Python/Python313/python.exe")
+    )
+    $pythonExe = Find-Exe $pythonCandidates
+
+    $cmakeExe = Find-Exe @($(if ($hasBundled) { Join-Path $BundledRoot "cmake/bin/cmake.exe" }), "cmake.exe", "C:\Program Files\CMake\bin\cmake.exe")
+    $ninjaExe = Find-Exe @($(if ($hasBundled) { Join-Path $BundledRoot "ninja/ninja.exe" }), "ninja.exe")
+    $nasmExe  = Find-Exe @($(if ($hasBundled) { Join-Path $BundledRoot "nasm/nasm.exe" }), "nasm.exe", "C:\Program Files\NASM\nasm.exe")
+    $gitExe   = Find-Exe @("git.exe", "C:\Program Files\Git\cmd\git.exe")
+
+    # PowerShell: prefer pwsh.exe if present, fallback seamlessly to built-in Windows PowerShell 5.1
+    $pwshExe = Find-Exe @(
+        (Join-Path $PSHOME "pwsh.exe"),
+        "pwsh.exe",
+        "C:\Program Files\PowerShell\7\pwsh.exe",
+        (Join-Path $env:SystemRoot "System32/WindowsPowerShell/v1.0/powershell.exe")
+    )
+
     $spirvCandidates = @()
     if ($Root) { $spirvCandidates += (Join-Path $Root "spirv-tools/ucrt64/bin/spirv-val.exe") }
+    if ($hasBundled) { $spirvCandidates += (Join-Path $BundledRoot "spirv-tools/bin/spirv-val.exe") }
     if ($env:VULKAN_SDK) { $spirvCandidates += (Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe") }
     $spirvCandidates += "spirv-val.exe"
+    $spirvExe = Find-Exe $spirvCandidates
+
+    $glslangCandidates = @()
+    if ($hasBundled) { $glslangCandidates += (Join-Path $BundledRoot "spirv-tools/bin/glslangValidator.exe") }
+    if ($Root) { $glslangCandidates += (Join-Path $Root "spirv-tools/bin/glslangValidator.exe") }
+    if ($env:VULKAN_SDK) { $glslangCandidates += (Join-Path $env:VULKAN_SDK "Bin/glslangValidator.exe") }
+    $glslangCandidates += "glslangValidator.exe"
+    $glslangExe = Find-Exe $glslangCandidates
+
+    # Check existing DepsRoot components FIRST (preserves M:\Nova pasta\_toolchain!), then bundled portable toolchain/
+    $existingNxrt   = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nxrt/third_party/fefw-recomp/runtime/CMakeLists.txt") -PathType Leaf))
+    $bundledNxrt    = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt/.ouroboros-pinned-commit.json") -PathType Leaf))
+    $nxrtPath       = if ($existingNxrt) { (Resolve-Path -LiteralPath (Join-Path $Root "nxrt")).Path } elseif ($bundledNxrt) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt")).Path } else { $null }
+
+    $existingLifter = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "lifter/third_party/fefw-recomp/recomp/nxrecomp/__main__.py") -PathType Leaf))
+    $bundledLifter  = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter/.ouroboros-pinned-commit.json") -PathType Leaf))
+    $lifterPath     = if ($existingLifter) { (Resolve-Path -LiteralPath (Join-Path $Root "lifter/third_party/fefw-recomp/recomp")).Path } elseif ($bundledLifter) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter")).Path } else { $null }
+
+    $existingNso    = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nso-reader/recomp") -PathType Container))
+    $bundledNso     = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader/.ouroboros-pinned-commit.json") -PathType Leaf))
+    $nsoPath        = if ($existingNso) { (Resolve-Path -LiteralPath (Join-Path $Root "nso-reader/recomp")).Path } elseif ($bundledNso) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader")).Path } else { $null }
+
+    $existingMedia  = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "media/bin/avcodec-63.dll") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root "media/lib/vpx.lib") -PathType Leaf))
+    $bundledMedia   = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "media/bin/avcodec-63.dll") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $BundledRoot "media/lib/vpx.lib") -PathType Leaf))
+    $mediaPath      = if ($existingMedia) { (Resolve-Path -LiteralPath (Join-Path $Root "media")).Path } elseif ($bundledMedia) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "media")).Path } else { $null }
+
+    $existingTr     = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "translator/build/bin/Release/net10.0/spirv_harness.exe") -PathType Leaf))
+    $bundledTr      = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "translator/spirv_harness.exe") -PathType Leaf))
+    $translatorPath = if ($existingTr) { (Resolve-Path -LiteralPath (Join-Path $Root "translator/build/bin/Release/net10.0/spirv_harness.exe")).Path } elseif ($bundledTr) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "translator/spirv_harness.exe")).Path } else { $null }
+
+    $existingGfx    = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "graphics/sdl3/.verified-archive") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root "graphics/volk/.verified-archive") -PathType Leaf))
+    $bundledGfx     = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "graphics/SDL3-3.4.18.tar.gz") -PathType Leaf))
 
     $dotnetExe = Find-Exe @("dotnet.exe", "C:\Program Files\dotnet\dotnet.exe")
     $dotnetHas10 = $false
@@ -149,43 +275,41 @@ function Detect-HostTools([string]$Root) {
         if ($sdks -match "^10\.") { $dotnetHas10 = $true }
     }
 
-    $pythonExe = Find-Exe @(
-        "python.exe",
-        (Join-Path $env:LOCALAPPDATA "Programs/Python/Python311/python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs/Python/Python312/python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs/Python/Python313/python.exe")
-    )
-
-    $provGraphics = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "graphics/sdl3") -PathType Container))
-    $provNxrt = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nxrt/third_party/fefw-recomp/runtime/CMakeLists.txt") -PathType Leaf))
-    $provLifter = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "lifter/third_party/fefw-recomp/recomp/nxrecomp/__main__.py") -PathType Leaf))
-    $provNso = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nso-reader/recomp") -PathType Container))
-    $provMedia = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "media/bin/avcodec-63.dll") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root "media/lib/vpx.lib") -PathType Leaf))
-    $provTranslator = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "translator/build/bin/Release/net10.0/spirv_harness.exe") -PathType Leaf))
-    $toolchainFile = if ($Root -and (Test-Path -LiteralPath (Join-Path $Root "toolchain.local.json") -PathType Leaf)) { (Resolve-Path -LiteralPath (Join-Path $Root "toolchain.local.json")).Path } else { $null }
+    $toolchainFile = if ($Root -and (Test-Path -LiteralPath (Join-Path $Root "toolchain.local.json") -PathType Leaf)) {
+        (Resolve-Path -LiteralPath (Join-Path $Root "toolchain.local.json")).Path
+    } else { $null }
 
     return [ordered]@{
-        python          = $pythonExe
-        dotnet_sdk_10   = if ($dotnetHas10) { $dotnetExe } else { $null }
-        git             = Find-Exe @("git.exe", "C:\Program Files\Git\cmd\git.exe")
-        cmake           = Find-Exe @("cmake.exe", "C:\Program Files\CMake\bin\cmake.exe")
-        ninja           = Find-Exe @("ninja.exe")
-        nasm            = Find-Exe @("nasm.exe", "C:\Program Files\NASM\nasm.exe")
-        pwsh            = Find-Exe @((Join-Path $PSHOME "pwsh.exe"), "pwsh.exe")
-        clang_cl        = $clangCl
-        msvc_root       = $msvcRoot
-        sdk_ver         = $sdkVer
-        sdk_include     = $sdkInclude
-        sdk_library     = $sdkLibrary
-        sdk_bin         = $sdkBin
-        spirv_val       = Find-Exe $spirvCandidates
-        graphics_ready  = $provGraphics
-        nxrt_ready      = $provNxrt
-        lifter_ready    = $provLifter
-        nso_ready       = $provNso
-        media_ready     = $provMedia
-        translator_ready= $provTranslator
-        toolchain_json  = $toolchainFile
+        bundled_toolchain = $hasBundled
+        python            = $pythonExe
+        python_bundled    = ($hasBundled -and $pythonExe -and $pythonExe.StartsWith($BundledRoot, [StringComparison]::OrdinalIgnoreCase))
+        dotnet_sdk_10     = if ($dotnetHas10) { $dotnetExe } else { $null }
+        git               = $gitExe
+        cmake             = $cmakeExe
+        ninja             = $ninjaExe
+        nasm              = $nasmExe
+        pwsh              = $pwshExe
+        clang_cl          = $clangCl
+        msvc_root         = $msvcRoot
+        sdk_ver           = $sdkVer
+        sdk_include       = $sdkInclude
+        sdk_library       = $sdkLibrary
+        sdk_bin           = $sdkBin
+        spirv_val         = $spirvExe
+        glslang           = $glslangExe
+        graphics_ready    = $existingGfx
+        graphics_bundled  = $bundledGfx
+        nxrt_ready        = [bool]$nxrtPath
+        nxrt_path         = $nxrtPath
+        lifter_ready      = [bool]$lifterPath
+        lifter_path       = $lifterPath
+        nso_ready         = [bool]$nsoPath
+        nso_path          = $nsoPath
+        media_ready       = [bool]$mediaPath
+        media_path        = $mediaPath
+        translator_ready  = [bool]$translatorPath
+        translator_path   = $translatorPath
+        toolchain_json    = $toolchainFile
     }
 }
 
@@ -222,7 +346,10 @@ function Provision-WinSdk([string]$Root) {
     foreach ($pkg in @("microsoft.windows.sdk.cpp", "microsoft.windows.sdk.cpp.x64")) {
         $nupkg = Join-Path $sdkDir "$pkg.$WinSdkVersion.zip"
         $url = "https://api.nuget.org/v3-flatcontainer/$pkg/$WinSdkVersion/$pkg.$WinSdkVersion.nupkg"
-        Download-Checked -Url $url -Dest $nupkg
+        $sha512Url = "$url.sha512"
+        $sha512 = (& curl.exe -fsSL --retry 3 --connect-timeout 20 $sha512Url).Trim()
+        if ($LASTEXITCODE -ne 0 -or !$sha512) { throw "Could not fetch official NuGet SHA-512 for $pkg." }
+        Download-Checked -Url $url -Dest $nupkg -ExpectedSha512Base64 $sha512
         $target = Join-Path $sdkDir $pkg
         New-Item -ItemType Directory -Path $target -Force | Out-Null
         Write-Host "[provision] Extracting official $pkg ($WinSdkVersion)..."
@@ -233,6 +360,29 @@ function Provision-WinSdk([string]$Root) {
     if (!(Test-Path -LiteralPath $incCheck -PathType Leaf) -or !(Test-Path -LiteralPath $libCheck -PathType Leaf)) {
         throw "Provisioned Windows SDK layout incomplete after extraction."
     }
+}
+
+function Provision-MsvcCrt([string]$Root) {
+    $existing = Find-MsvcRoot -Root $Root
+    if ($existing) {
+        Write-Host "[provision] Verified Microsoft Visual C++ CRT & Linker at $existing."
+        return $existing
+    }
+    $msvcDir = Join-Path $Root "msvc"
+    $dlDir = Join-Path $msvcDir "downloads"
+    New-Item -ItemType Directory -Path $msvcDir, $dlDir -Force | Out-Null
+    foreach ($pkg in $MsvcVsixPkgs) {
+        $vsix = Join-Path $dlDir $pkg.Name
+        Download-Checked -Url $pkg.Url -Dest $vsix -ExpectedSha256 $pkg.Sha
+        Write-Host "[provision] Extracting official $($pkg.Name)..."
+        & tar.exe -xf $vsix -C $msvcDir "Contents/VC"
+        if ($LASTEXITCODE -ne 0) { throw "Failed extracting $($pkg.Name)." }
+        Remove-Item -LiteralPath $vsix -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $dlDir -Recurse -Force -ErrorAction SilentlyContinue
+    $found = Find-MsvcRoot -Root $Root
+    if (!$found) { throw "Provisioned Microsoft MSVC CRT layout incomplete after extraction." }
+    return $found
 }
 
 function Provision-SpirvTools([string]$Root) {
@@ -251,7 +401,21 @@ function Provision-SpirvTools([string]$Root) {
     return (Resolve-Path -LiteralPath $valExe).Path
 }
 
-function Provision-MediaKit([string]$Root, [string]$MsvcBin) {
+function Provision-Glslang([string]$Root) {
+    $dir = Join-Path $Root "spirv-tools"
+    $exe = Join-Path $dir "bin/glslangValidator.exe"
+    if (Test-Path -LiteralPath $exe -PathType Leaf) { return (Resolve-Path -LiteralPath $exe).Path }
+    $archive = Join-Path $dir $GlslangPkg.Name
+    Download-Checked -Url $GlslangPkg.Url -Dest $archive
+    New-Item -ItemType Directory -Path (Join-Path $dir "bin") -Force | Out-Null
+    & tar.exe -xf $archive -C $dir "bin/glslang.exe"
+    if ($LASTEXITCODE -ne 0) { throw "Failed extracting glslang.exe." }
+    Move-Item -LiteralPath (Join-Path $dir "bin/glslang.exe") -Destination $exe -Force
+    Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+    return (Resolve-Path -LiteralPath $exe).Path
+}
+
+function Provision-MediaKit([string]$Root) {
     $mediaDir = Join-Path $Root "media"
     $readyCheck = @(
         "bin/avcodec-63.dll","bin/avutil-61.dll","bin/swresample-7.dll",
@@ -265,43 +429,28 @@ function Provision-MediaKit([string]$Root, [string]$MsvcBin) {
     foreach ($sub in @("bin","include","lib","licenses","downloads")) {
         New-Item -ItemType Directory -Path (Join-Path $mediaDir $sub) -Force | Out-Null
     }
-
-    # 1. Official FFmpeg shared GPL build (avcodec-63, avutil-61, swresample-7 + headers + .lib + license)
-    $ffZip = Join-Path $mediaDir "downloads/ffmpeg-master-latest-win64-gpl-shared.zip"
+    $ffZip = Join-Path $mediaDir "downloads/ffmpeg-win64-gpl-shared.zip"
     Download-Checked -Url $FfmpegUrl -Dest $ffZip
     $ffUnpack = Join-Path $mediaDir "downloads/ffmpeg-unpack"
     if (Test-Path -LiteralPath $ffUnpack) { Remove-Item -LiteralPath $ffUnpack -Recurse -Force }
     New-Item -ItemType Directory -Path $ffUnpack -Force | Out-Null
-    Write-Host "[provision] Extracting official FFmpeg shared development bundle..."
     & tar.exe -xf $ffZip -C $ffUnpack
     if ($LASTEXITCODE -ne 0) { throw "Failed extracting FFmpeg zip." }
     $ffRoot = Get-ChildItem -LiteralPath $ffUnpack -Directory | Select-Object -First 1
-    if (!$ffRoot) { throw "Unexpected FFmpeg archive structure." }
     foreach ($dll in @("avcodec-63.dll","avutil-61.dll","swresample-7.dll")) {
-        $src = Join-Path $ffRoot.FullName "bin/$dll"
-        if (!(Test-Path -LiteralPath $src -PathType Leaf)) { throw "FFmpeg archive does not contain required $dll." }
-        Copy-Item -LiteralPath $src -Destination (Join-Path $mediaDir "bin/$dll") -Force
+        Copy-Item -LiteralPath (Join-Path $ffRoot.FullName "bin/$dll") -Destination (Join-Path $mediaDir "bin/$dll") -Force
     }
     foreach ($lib in @("avcodec.lib","avutil.lib","swresample.lib")) {
-        $src = Join-Path $ffRoot.FullName "lib/$lib"
-        if (Test-Path -LiteralPath $src -PathType Leaf) {
-            Copy-Item -LiteralPath $src -Destination (Join-Path $mediaDir "lib/$lib") -Force
-        }
+        Copy-Item -LiteralPath (Join-Path $ffRoot.FullName "lib/$lib") -Destination (Join-Path $mediaDir "lib/$lib") -Force
     }
     foreach ($inc in @("libavcodec","libavutil","libswresample")) {
-        $src = Join-Path $ffRoot.FullName "include/$inc"
-        if (Test-Path -LiteralPath $src -PathType Container) {
-            Copy-Item -LiteralPath $src -Destination (Join-Path $mediaDir "include") -Recurse -Force
-        }
+        Copy-Item -LiteralPath (Join-Path $ffRoot.FullName "include/$inc") -Destination (Join-Path $mediaDir "include") -Recurse -Force
     }
     $ffLic = Join-Path $ffRoot.FullName "LICENSE.txt"
-    if (Test-Path -LiteralPath $ffLic -PathType Leaf) {
-        Copy-Item -LiteralPath $ffLic -Destination (Join-Path $mediaDir "licenses/FFMPEG-LICENSE.txt") -Force
-    }
+    if (Test-Path -LiteralPath $ffLic -PathType Leaf) { Copy-Item -LiteralPath $ffLic -Destination (Join-Path $mediaDir "licenses/FFMPEG-LICENSE.txt") -Force }
     Remove-Item -LiteralPath $ffUnpack -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $ffZip -Force -ErrorAction SilentlyContinue
 
-    # 2. Official MSYS2 UCRT64 libvpx, libvorbis, libogg, libwinpthread (SHA-256 verified)
     $msysStage = Join-Path $mediaDir "downloads/msys"
     New-Item -ItemType Directory -Path $msysStage -Force | Out-Null
     foreach ($pkg in $MsysMediaPkgs) {
@@ -333,62 +482,86 @@ function Provision-MediaKit([string]$Root, [string]$MsvcBin) {
 
 $detected = Detect-HostTools -Root $DepsRoot
 
-# System tools that cannot be silently installed without user installing official installers
+# Only list genuinely missing system tools (when bundled portable toolchain is present, this list is EMPTY!)
 $missingSystem = @()
-foreach ($req in @("python","dotnet_sdk_10","git","cmake","ninja","nasm","pwsh","clang_cl","msvc_root")) {
+foreach ($req in @("python","cmake","ninja","nasm","pwsh","clang_cl")) {
     if (!$detected[$req]) { $missingSystem += $req }
 }
+if (!$detected.translator_ready -and !$detected.dotnet_sdk_10) { $missingSystem += "dotnet_sdk_10" }
+if ((!$detected.nxrt_ready -or !$detected.lifter_ready -or !$detected.nso_ready) -and !$detected.git) { $missingSystem += "git" }
 
-# Dependencies that provision_dependencies.ps1 can automatically download & verify from official sources
+# Dependencies that provision_dependencies.ps1 can automatically provision (from bundled offline cache or official servers)
 $provisionable = @()
-if (!$detected.sdk_include)     { $provisionable += [ordered]@{ id="winsdk";     name="Microsoft Windows SDK C++ 10.0.26100 (NuGet)";     size_mib=65;  source="https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/" } }
-if (!$detected.spirv_val)       { $provisionable += [ordered]@{ id="spirv_val";  name="Khronos SPIRV-Tools spirv-val (MSYS2 UCRT64)";    size_mib=12;  source=$SpirvPkg.Url } }
-if (!$detected.media_ready)     { $provisionable += [ordered]@{ id="media";      name="FFmpeg + libvpx + libvorbis + libogg Media Kit";  size_mib=110; source=$FfmpegUrl } }
-if (!$detected.graphics_ready)  { $provisionable += [ordered]@{ id="graphics";   name="SDL3, ImGui, VMA, Vulkan-Headers, volk, zstd";    size_mib=28;  source="tools/prepare_m6_deps.ps1 (6 SHA-256 pinned GitHub URLs)" } }
-if (!$detected.nxrt_ready)      { $provisionable += [ordered]@{ id="nxrt";       name="Pinned NXRT runtime (xc2-ns2-recomp @ 8f73e604)"; size_mib=95;  source=$PinnedNxrtRepo } }
-if (!$detected.lifter_ready)    { $provisionable += [ordered]@{ id="lifter";     name="Pinned nxrecomp lifter (xc2-ns2-recomp @ 80620fe4)"; size_mib=85; source=$PinnedNxrtRepo } }
-if (!$detected.nso_ready)       { $provisionable += [ordered]@{ id="nso_reader"; name="Pinned NSO reader (XC3-PC-PORT @ 3a325302)";      size_mib=5;   source=$PinnedNsoRepo } }
-if (!$detected.translator_ready){ $provisionable += [ordered]@{ id="translator"; name="SURED Shader Translator (Ryubing @ a82350bb77)";  size_mib=45;  source="https://git.ryujinx.app/projects/Ryubing" } }
+if (!$detected.msvc_root) {
+    $provisionable += [ordered]@{
+        id="msvc_crt"; name="Microsoft Visual C++ 14.44 CRT Headers, x64 Libs & Linker (Official VSIX)"
+        size_mib=77; source="https://download.visualstudio.microsoft.com/ (Microsoft License Terms — downloaded on consent)"
+        requires_network=$true
+    }
+}
+if (!$detected.sdk_include) {
+    $provisionable += [ordered]@{
+        id="winsdk"; name="Microsoft Windows SDK C++ 10.0.26100 (Official NuGet)"
+        size_mib=65; source="https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/ (Microsoft License Terms — downloaded on consent)"
+        requires_network=$true
+    }
+}
+if (!$detected.spirv_val)        { $provisionable += [ordered]@{ id="spirv_val";  name="Khronos SPIRV-Tools spirv-val (MSYS2 UCRT64)";    size_mib=12;  source=$SpirvPkg.Url; requires_network=$true } }
+if (!$detected.glslang)          { $provisionable += [ordered]@{ id="glslang";    name="Khronos glslangValidator 16.7.0";                 size_mib=12;  source=$GlslangPkg.Url; requires_network=$true } }
+if (!$detected.media_ready)      { $provisionable += [ordered]@{ id="media";      name="FFmpeg + libvpx + libvorbis + libogg Media Kit";  size_mib=110; source=$FfmpegUrl; requires_network=$true } }
+if (!$detected.graphics_ready -and !$detected.graphics_bundled) {
+    $provisionable += [ordered]@{ id="graphics"; name="SDL3, ImGui, VMA, Vulkan-Headers, volk, zstd"; size_mib=28; source="tools/prepare_m6_deps.ps1"; requires_network=$true }
+}
+if (!$detected.nxrt_ready)       { $provisionable += [ordered]@{ id="nxrt";       name="Pinned NXRT runtime (xc2-ns2-recomp @ 8f73e604)"; size_mib=95;  source=$PinnedNxrtRepo; requires_network=$true } }
+if (!$detected.lifter_ready)     { $provisionable += [ordered]@{ id="lifter";     name="Pinned nxrecomp lifter (xc2-ns2-recomp @ 80620fe4)"; size_mib=85; source=$PinnedNxrtRepo; requires_network=$true } }
+if (!$detected.nso_ready)        { $provisionable += [ordered]@{ id="nso_reader"; name="Pinned NSO reader (jmars125/xc3-recomp @ 3a325302)"; size_mib=5; source=$PinnedNsoRepo; requires_network=$true } }
+if (!$detected.translator_ready) { $provisionable += [ordered]@{ id="translator"; name="SURED Shader Translator (Ryubing @ a82350bb77)";  size_mib=45;  source="https://git.ryujinx.app/projects/Ryubing"; requires_network=$true } }
 
 $totalDownloadMiB = ($provisionable | Measure-Object -Property size_mib -Sum).Sum
 if ($null -eq $totalDownloadMiB) { $totalDownloadMiB = 0 }
 
+# Check whether an existing toolchain.local.json is still valid (reuses M:\Nova pasta\_toolchain without touching it!)
+$existingToolchainValid = $false
+if ($detected.toolchain_json -and (Test-Path -LiteralPath $detected.toolchain_json -PathType Leaf)) {
+    try {
+        $tcObj = Get-Content -LiteralPath $detected.toolchain_json -Raw -Encoding UTF8 | ConvertFrom-Json
+        $allExist = $true
+        foreach ($prop in $tcObj.paths.PSObject.Properties) {
+            if (!(Test-Path -LiteralPath $prop.Value)) { $allExist = $false; break }
+        }
+        $existingToolchainValid = $allExist
+    } catch { $existingToolchainValid = $false }
+}
+
 if ($CheckOnly) {
     $report = [ordered]@{
         mode = "check-only"
-        ready_for_native_build = ($missingSystem.Count -eq 0 -and $provisionable.Count -eq 0 -and [bool]$detected.toolchain_json)
+        bundled_toolchain = $detected.bundled_toolchain
+        ready_for_native_build = ($missingSystem.Count -eq 0 -and $provisionable.Count -eq 0 -and $existingToolchainValid)
         ready_to_provision = ($missingSystem.Count -eq 0)
+        needs_offline_local_setup = ($missingSystem.Count -eq 0 -and $provisionable.Count -eq 0 -and !$existingToolchainValid)
         missing_system = $missingSystem
         missing_provisionable = $provisionable
         estimated_download_mib = $totalDownloadMiB
         missing = @($missingSystem + ($provisionable | ForEach-Object { $_.id }))
         detected = $detected
         official_sources = [ordered]@{
-            python = "https://www.python.org/downloads/windows/"
-            dotnet_sdk_10 = "https://dotnet.microsoft.com/en-us/download/dotnet/10.0"
-            msvc_and_clang = "https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022"
-            vulkan_sdk_spirv_val = "https://vulkan.lunarg.com/sdk/home#windows"
-            cmake = "https://cmake.org/download/"
-            ninja = "https://github.com/ninja-build/ninja/releases"
-            git = "https://git-scm.com/download/win"
-            nasm = "https://www.nasm.us/"
-            ffmpeg_builds = "https://github.com/BtbN/FFmpeg-Builds/releases"
+            msvc_crt = "https://download.visualstudio.microsoft.com/"
+            winsdk = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/"
         }
     }
     if ($Json) {
         $report | ConvertTo-Json -Depth 6
     } else {
-        Write-Host "=== Project Ouroboros — Dependency Detection ==="
+        Write-Host "=== Project Ouroboros — Portable Dependency Detection ==="
         foreach ($k in $detected.Keys) {
             $v = $detected[$k]
-            $status = if ($v -is [bool]) { if ($v) { "OK" } else { "MISSING (auto-provisionable)" } } elseif ($v) { "OK   $v" } else { "MISSING" }
-            Write-Host ("  {0,-17} : {1}" -f $k, $status)
+            $status = if ($v -is [bool]) { if ($v) { "OK" } else { "MISSING" } } elseif ($v) { "OK   $v" } else { "MISSING" }
+            Write-Host ("  {0,-20} : {1}" -f $k, $status)
         }
-        if ($missingSystem.Count -gt 0) {
-            Write-Host "`nMissing host system tools: $($missingSystem -join ', ')"
-        }
+        if ($missingSystem.Count -gt 0) { Write-Host "`nMissing host system tools: $($missingSystem -join ', ')" }
         if ($provisionable.Count -gt 0) {
-            Write-Host "`nAuto-provisionable official packages ($totalDownloadMiB MiB est.):"
+            Write-Host "`nExternal official downloads required ($totalDownloadMiB MiB est.):"
             foreach ($p in $provisionable) { Write-Host "  - $($p.name) (~$($p.size_mib) MiB)" }
         }
     }
@@ -396,10 +569,10 @@ if ($CheckOnly) {
 }
 
 if (!$DepsRoot) {
-    throw "Specify -DepsRoot <directory> to provision official upstream sources, or pass -CheckOnly to inspect installed tools."
+    throw "Specify -DepsRoot <directory> to provision dependencies, or pass -CheckOnly to inspect installed tools."
 }
 if ($missingSystem.Count -gt 0) {
-    throw "Missing required host system prerequisites: $($missingSystem -join ', '). Install them from official sources before provisioning."
+    throw "Missing required host system prerequisites: $($missingSystem -join ', ')."
 }
 
 $DepsRoot = [IO.Path]::GetFullPath($DepsRoot)
@@ -409,74 +582,125 @@ New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 $env:TMP = $tmpDir
 $env:TEMP = $tmpDir
 
-Write-Host "[PROV 1/8] Checking Python packages (launcher/requirements.txt)..."
+Write-Host "[PROV 1/8] Verifying Python environment and packages..."
 if (!$SkipPythonPackages) {
-    & $detected.python -B -m pip install --disable-pip-version-check -q -r (Join-Path $RepoRoot "launcher/requirements.txt")
-    if ($LASTEXITCODE -ne 0) { throw "pip install failed (exit $LASTEXITCODE)." }
+    if ($detected.python_bundled) {
+        & $detected.python -B -c "import PIL, zstandard, capstone, lz4.block"
+        if ($LASTEXITCODE -ne 0) { throw "Bundled portable Python package check failed." }
+        Write-Host "[provision] Verified bundled portable Python 3.11 + Pillow/zstandard/capstone/lz4 (offline)."
+    } else {
+        & $detected.python -B -m pip install --disable-pip-version-check -q -r (Join-Path $RepoRoot "launcher/requirements.txt")
+        if ($LASTEXITCODE -ne 0) { throw "pip install failed (exit $LASTEXITCODE)." }
+    }
 }
 
-Write-Host "[PROV 2/8] Provisioning Windows SDK C++ headers and libraries..."
+Write-Host "[PROV 2/8] Verifying Microsoft Visual C++ CRT & Windows SDK..."
+$msvcRoot = if ($detected.msvc_root) { $detected.msvc_root } else { Provision-MsvcCrt -Root $DepsRoot }
 if (!$detected.sdk_include) {
     Provision-WinSdk -Root $DepsRoot
-    $detected = Detect-HostTools -Root $DepsRoot
 }
 
-Write-Host "[PROV 3/8] Provisioning Khronos SPIRV-Tools (spirv-val.exe)..."
-$validatorExe = $detected.spirv_val
-if (!$validatorExe) {
-    $validatorExe = Provision-SpirvTools -Root $DepsRoot
+Write-Host "[PROV 3/8] Verifying SPIRV-Tools and glslangValidator..."
+$spirvExe = if ($detected.spirv_val) { $detected.spirv_val } else { Provision-SpirvTools -Root $DepsRoot }
+$glslangExe = if ($detected.glslang) { $detected.glslang } else { Provision-Glslang -Root $DepsRoot }
+
+Write-Host "[PROV 4/8] Verifying Media Development Kit (FFmpeg + libvpx + libvorbis + libogg)..."
+if ($Media) {
+    $mediaPath = (Resolve-Path -LiteralPath $Media).Path
+} elseif ($detected.media_path) {
+    $mediaPath = $detected.media_path
+    Write-Host "[provision] Reusing verified media kit at $mediaPath (0 MiB downloaded)."
+} else {
+    $mediaPath = Provision-MediaKit -Root $DepsRoot
 }
 
-Write-Host "[PROV 4/8] Provisioning FFmpeg / libvpx / libvorbis / libogg media kit..."
-$mediaDir = if ($Media) { (Resolve-Path -LiteralPath $Media).Path } else { Provision-MediaKit -Root $DepsRoot -MsvcBin (Join-Path $detected.msvc_root "bin/Hostx64/x64") }
-
-Write-Host "[PROV 5/8] Provisioning pinned graphics & compression sources (SDL3, ImGui, VMA, Vulkan, zstd)..."
-$graphicsDir = Join-Path $DepsRoot "graphics"
-& $detected.pwsh -NoProfile -File (Join-Path $RepoRoot "tools/prepare_m6_deps.ps1") -Output $graphicsDir
-if ($LASTEXITCODE -ne 0) { throw "prepare_m6_deps.ps1 failed (exit $LASTEXITCODE)." }
-
-Write-Host "[PROV 6/8] Cloning pinned upstream recompilation sources (NXRT, lifter, NSO reader)..."
-$nxrtDir = Join-Path $DepsRoot "nxrt"
-$lifterDir = Join-Path $DepsRoot "lifter"
-$nsoDir = Join-Path $DepsRoot "nso-reader"
-if (!$SkipGitClones) {
-    Ensure-PinnedCheckout -Url $PinnedNxrtRepo -Commit $PinnedNxrtCommit -Dest $nxrtDir -Submodules $true
-    Ensure-PinnedCheckout -Url $PinnedNxrtRepo -Commit $PinnedLifterCommit -Dest $lifterDir -Submodules $true
-    Ensure-PinnedCheckout -Url $PinnedNsoRepo -Commit $PinnedNsoCommit -Dest $nsoDir -Submodules $false
+Write-Host "[PROV 5/8] Preparing pinned graphics sources (SDL3, ImGui, VMA, Vulkan-Headers, volk, zstd)..."
+$gfxDir = Join-Path $DepsRoot "graphics"
+if ($detected.graphics_ready) {
+    Write-Host "[provision] Reusing verified graphics sources at $gfxDir (0 MiB downloaded)."
+} else {
+    $m6Args = @("-Output", $gfxDir)
+    if ($detected.graphics_bundled) {
+        $m6Args += @("-LocalCache", (Join-Path $BundledRoot "graphics"))
+        Write-Host "[provision] Extracting bundled SHA-256 verified graphics archives offline..."
+    }
+    & (Join-Path $RepoRoot "tools/prepare_m6_deps.ps1") @m6Args
+    if ($LASTEXITCODE -ne 0) { throw "prepare_m6_deps.ps1 failed (exit $LASTEXITCODE)." }
 }
 
-Write-Host "[PROV 7/8] Building SURED-capable shader translator (spirv_harness.exe)..."
-$translatorDir = Join-Path $DepsRoot "translator"
-$translatorExe = Join-Path $translatorDir "build/bin/Release/net10.0/spirv_harness.exe"
-if (!$SkipTranslator -and !(Test-Path -LiteralPath $translatorExe -PathType Leaf)) {
-    if (Test-Path -LiteralPath $translatorDir) { Remove-Item -LiteralPath $translatorDir -Recurse -Force }
-    & $detected.pwsh -NoProfile -File (Join-Path $RepoRoot "launcher/build_translator.ps1") -NxrtCheckout $nxrtDir -Output $translatorDir
-    if ($LASTEXITCODE -ne 0) { throw "build_translator.ps1 failed (exit $LASTEXITCODE)." }
+Write-Host "[PROV 6/8] Verifying pinned NXRT, nxrecomp lifter, and NSO reader sources..."
+if ($detected.nxrt_path) {
+    $nxrtDir = $detected.nxrt_path
+    Write-Host "[provision] Using verified NXRT at $nxrtDir."
+} else {
+    $nxrtDir = Join-Path $DepsRoot "nxrt"
+    if (!$SkipGitClones) { Ensure-PinnedCheckout -Url $PinnedNxrtRepo -Commit $PinnedNxrtCommit -Dest $nxrtDir -Submodules $true }
 }
-if (!(Test-Path -LiteralPath $translatorExe -PathType Leaf)) {
-    throw "Shader translator executable not found at $translatorExe."
+if ($detected.lifter_path) {
+    $lifterDir = $detected.lifter_path
+    Write-Host "[provision] Using verified lifter at $lifterDir."
+} else {
+    $lifterRoot = Join-Path $DepsRoot "lifter"
+    if (!$SkipGitClones) { Ensure-PinnedCheckout -Url $PinnedNxrtRepo -Commit $PinnedLifterCommit -Dest $lifterRoot -Submodules $true }
+    $lifterDir = Join-Path $lifterRoot "third_party/fefw-recomp/recomp"
+}
+if ($detected.nso_path) {
+    $nsoDir = $detected.nso_path
+    Write-Host "[provision] Using verified NSO reader at $nsoDir."
+} else {
+    $nsoRoot = Join-Path $DepsRoot "nso-reader"
+    if (!$SkipGitClones) { Ensure-PinnedCheckout -Url $PinnedNsoRepo -Commit $PinnedNsoCommit -Dest $nsoRoot -Submodules $false }
+    $nsoDir = Join-Path $nsoRoot "recomp"
 }
 
-Write-Host "[PROV 8/8] Writing verified local toolchain descriptor..."
-$outDesc = if ($OutputDescriptor) { $OutputDescriptor } else { Join-Path $DepsRoot "toolchain.local.json" }
-$nsoRecomp = Join-Path $nsoDir "recomp"
-$nsoPath = if (Test-Path -LiteralPath $nsoRecomp -PathType Container) { $nsoRecomp } else { $nsoDir }
-& $detected.pwsh -NoProfile -File (Join-Path $RepoRoot "launcher/configure_toolchain.ps1") `
-    -Lifter (Join-Path $lifterDir "third_party/fefw-recomp/recomp") `
-    -Nxrt $nxrtDir `
-    -Media $mediaDir `
-    -Graphics $graphicsDir `
-    -NsoReader $nsoPath `
-    -Translator $translatorExe `
-    -Validator $validatorExe `
-    -ClangCl $detected.clang_cl `
-    -MsvcRoot $detected.msvc_root `
-    -SdkInclude $detected.sdk_include `
-    -SdkLibrary $detected.sdk_library `
-    -SdkBin $detected.sdk_bin `
-    -Output $outDesc `
-    -Force
-if ($LASTEXITCODE -ne 0) { throw "configure_toolchain.ps1 failed (exit $LASTEXITCODE)." }
+Write-Host "[PROV 7/8] Verifying SURED shader translator (spirv_harness.exe)..."
+if ($detected.translator_path) {
+    $translatorExe = $detected.translator_path
+    Write-Host "[provision] Using verified precompiled spirv_harness.exe at $translatorExe."
+} else {
+    $translatorDir = Join-Path $DepsRoot "translator"
+    $translatorExe = Join-Path $translatorDir "build/bin/Release/net10.0/spirv_harness.exe"
+    if (!$SkipTranslator -and !(Test-Path -LiteralPath $translatorExe -PathType Leaf)) {
+        & (Join-Path $RepoRoot "launcher/build_translator.ps1") -NxrtCheckout $nxrtDir -Output $translatorDir
+        if ($LASTEXITCODE -ne 0) { throw "build_translator.ps1 failed (exit $LASTEXITCODE)." }
+    }
+}
 
-Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host ("[PROV DONE] " + (@{ descriptor = (Resolve-Path -LiteralPath $outDesc).Path; status = "ready" } | ConvertTo-Json -Compress))
+Write-Host "[PROV 8/8] Writing verified toolchain descriptor..."
+$detectedAfter = Detect-HostTools -Root $DepsRoot
+$descOut = if ($OutputDescriptor) { $OutputDescriptor } else { Join-Path $DepsRoot "toolchain.local.json" }
+
+# Preserve an existing valid toolchain.local.json unless OutputDescriptor explicitly differs or is missing
+if ((Test-Path -LiteralPath $descOut -PathType Leaf) -and $existingToolchainValid -and !$OutputDescriptor) {
+    Write-Host "[provision] Preserving existing verified toolchain descriptor: $descOut"
+} else {
+    $cfgArgs = @{
+        Lifter        = $lifterDir
+        Nxrt          = $nxrtDir
+        Media         = $mediaPath
+        Graphics      = $gfxDir
+        NsoReader     = $nsoDir
+        Translator    = $translatorExe
+        Validator     = $spirvExe
+        ClangCl       = $detectedAfter.clang_cl
+        MsvcRoot      = $msvcRoot
+        PowerShellExe = $detectedAfter.pwsh
+        CMakeExe      = $detectedAfter.cmake
+        NinjaExe      = $detectedAfter.ninja
+        NasmExe       = $detectedAfter.nasm
+        Output        = $descOut
+        Force         = $true
+    }
+    if ($detectedAfter.git)     { $cfgArgs["GitExe"]     = $detectedAfter.git }
+    if ($glslangExe)            { $cfgArgs["GlslangExe"] = $glslangExe }
+    if ($detectedAfter.python)  { $cfgArgs["PythonExe"]  = $detectedAfter.python }
+    if ($detectedAfter.sdk_include -and $detectedAfter.sdk_library -and $detectedAfter.sdk_bin) {
+        $cfgArgs["SdkInclude"] = $detectedAfter.sdk_include
+        $cfgArgs["SdkLibrary"] = $detectedAfter.sdk_library
+        $cfgArgs["SdkBin"]     = $detectedAfter.sdk_bin
+    }
+    & (Join-Path $RepoRoot "launcher/configure_toolchain.ps1") @cfgArgs
+    if ($LASTEXITCODE -ne 0) { throw "configure_toolchain.ps1 failed (exit $LASTEXITCODE)." }
+}
+
+Write-Host "`n[provision] COMPLETE! Toolchain descriptor ready: $descOut"

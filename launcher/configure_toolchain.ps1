@@ -16,28 +16,39 @@ param(
     [string]$SdkInclude,
     [string]$SdkLibrary,
     [string]$SdkBin,
+    [string]$PowerShellExe,
+    [string]$CMakeExe,
+    [string]$NinjaExe,
+    [string]$GitExe,
+    [string]$NasmExe,
+    [string]$GlslangExe,
+    [string]$PythonExe,
     [switch]$Force
 )
 $ErrorActionPreference = "Stop"
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
 
 function DirectoryPath([string]$Path, [string]$Name) {
     if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Container)) { throw "Missing directory for $Name ($Path)." }
     (Resolve-Path -LiteralPath $Path).Path
 }
 
-function ExecutablePath([string]$Path, [string]$Name) {
+function ExecutablePath([string]$Path, [string]$Name, [bool]$Required = $true) {
     if (!$Path) {
         $command = Get-Command "$Name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        $Path = $command.Source
+        if ($command) { $Path = $command.Source }
     }
-    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing executable for $Name." }
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) {
+        if ($Required) { throw "Missing executable for $Name." }
+        return $null
+    }
     (Resolve-Path -LiteralPath $Path).Path
 }
 
 if (!$MsvcRoot) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
     if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw "Install the official Visual Studio C++ Build Tools or set -MsvcRoot." }
-    $vs = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    $vs = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
     if (!$vs) { throw "Visual Studio C++ Build Tools were not found." }
     $vcRoot = Join-Path $vs "VC/Tools/MSVC"
     $versionFile = Join-Path $vs "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
@@ -88,6 +99,16 @@ if (!$Validator -and $env:VULKAN_SDK) {
     if (Test-Path -LiteralPath $sdkValidator -PathType Leaf) { $Validator = $sdkValidator }
 }
 
+if (!$PowerShellExe) {
+    $pwshCandidate = Join-Path $PSHOME "pwsh.exe"
+    $ps5Candidate = Join-Path $env:SystemRoot "System32/WindowsPowerShell/v1.0/powershell.exe"
+    if (Test-Path -LiteralPath $pwshCandidate -PathType Leaf) { $PowerShellExe = $pwshCandidate }
+    elseif (Test-Path -LiteralPath $ps5Candidate -PathType Leaf) { $PowerShellExe = $ps5Candidate }
+}
+
+$needsGit = !((Test-Path -LiteralPath (Join-Path $Nxrt ".ouroboros-pinned-commit.json") -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $Lifter ".ouroboros-pinned-commit.json") -PathType Leaf))
+
 $directories = [ordered]@{
     Lifter = $Lifter; Nxrt = $Nxrt; Media = $Media; Graphics = $Graphics; NsoReader = $NsoReader
     VcInclude = Join-Path $MsvcRoot "include"
@@ -98,15 +119,21 @@ $directories = [ordered]@{
     SdkBin = $SdkBin
 }
 $executables = [ordered]@{
-    Translator = ExecutablePath $Translator "spirv_harness"
-    Validator = ExecutablePath $Validator "spirv-val"
-    ClangCl = ExecutablePath $ClangCl "clang-cl"
-    PowerShell = ExecutablePath (Join-Path $PSHOME "pwsh.exe") "pwsh"
-    CMake = ExecutablePath "" "cmake"
-    Ninja = ExecutablePath "" "ninja"
-    Git = ExecutablePath "" "git"
-    Nasm = ExecutablePath "" "nasm"
+    Translator = ExecutablePath $Translator "spirv_harness" $true
+    Validator = ExecutablePath $Validator "spirv-val" $true
+    ClangCl = ExecutablePath $ClangCl "clang-cl" $true
+    PowerShell = ExecutablePath $PowerShellExe "powershell" $true
+    CMake = ExecutablePath $CMakeExe "cmake" $true
+    Ninja = ExecutablePath $NinjaExe "ninja" $true
+    Nasm = ExecutablePath $NasmExe "nasm" $true
 }
+$optGit = ExecutablePath $GitExe "git" $needsGit
+if ($optGit) { $executables["Git"] = $optGit }
+$optGlslang = ExecutablePath $GlslangExe "glslangValidator" $false
+if ($optGlslang) { $executables["Glslang"] = $optGlslang }
+$optPython = ExecutablePath $PythonExe "python" $false
+if ($optPython) { $executables["Python"] = $optPython }
+
 $paths = [ordered]@{}
 $hashes = [ordered]@{}
 foreach ($name in $directories.Keys) { $paths[$name] = DirectoryPath $directories[$name] $name }
@@ -118,10 +145,9 @@ foreach ($entry in @("lib/avcodec.lib","lib/vpx.lib","lib/vorbis.lib","lib/ogg.l
     if (!(Test-Path -LiteralPath (Join-Path $paths.Media $entry) -PathType Leaf)) { throw "Missing media development input: $entry." }
 }
 $outFull = [IO.Path]::GetFullPath($Output)
-if ((Test-Path -LiteralPath $outFull) -and !$Force) { throw "Select a new descriptor path (or pass -Force to update)." }
-New-Item -ItemType Directory -Path (Split-Path -Parent $outFull) -Force | Out-Null
-$json = [ordered]@{ paths = $paths; sha256 = $hashes } | ConvertTo-Json -Depth 4
-$tmp = "$outFull.tmp"
-[IO.File]::WriteAllText($tmp, $json + "`n", [Text.UTF8Encoding]::new($false))
-Move-Item -LiteralPath $tmp -Destination $outFull -Force
-Get-Item -LiteralPath $outFull
+$outDir = Split-Path -Parent $outFull
+if ($outDir) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+if ((Test-Path -LiteralPath $outFull) -and !$Force) { throw "Output descriptor already exists: $outFull (pass -Force to overwrite)." }
+$payload = [ordered]@{ paths = $paths; sha256 = $hashes } | ConvertTo-Json -Depth 4
+[IO.File]::WriteAllText($outFull, $payload + "`n", [Text.UTF8Encoding]::new($false))
+Write-Host "Wrote verified toolchain descriptor: $outFull"

@@ -17,10 +17,12 @@ KEYS = ("codec_type", "codec_name", "width", "height", "avg_frame_rate", "r_fram
 
 def probe(ffprobe, root, path):
     command = [ffprobe, "-v", "error", "-show_format", "-show_streams", "-of", "json", str(path)]
-    process = subprocess.run(command, capture_output=True, text=True, timeout=45)
+    process = subprocess.run(command, capture_output=True, timeout=45)
+    stdout_text = (process.stdout or b"").decode("utf-8", errors="replace")
+    stderr_text = (process.stderr or b"").decode("utf-8", errors="replace")
     if process.returncode:
-        return {"path": path.relative_to(root).as_posix(), "status": "error", "error": process.stderr.strip()}
-    raw = json.loads(process.stdout)
+        return {"path": path.relative_to(root).as_posix(), "status": "error", "error": stderr_text.strip()}
+    raw = json.loads(stdout_text)
     return {"path": path.relative_to(root).as_posix(), "status": "ok",
             "container": raw.get("format", {}).get("format_name"),
             "streams": [{key: stream[key] for key in KEYS if key in stream} for stream in raw.get("streams", [])]}

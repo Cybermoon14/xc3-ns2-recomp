@@ -13,13 +13,25 @@ from preflight import BASES, plan
 
 
 def tool_commit(path):
+    stamp = Path(path) / ".ouroboros-pinned-commit.json"
+    if stamp.is_file():
+        meta = json.loads(stamp.read_text(encoding="utf-8"))
+        files = meta.get("files") or {}
+        if not files or not meta.get("commit"):
+            raise ValueError("invalid pinned nxrecomp verification manifest")
+        for rel, expected in files.items():
+            target = Path(path) / rel
+            if not target.is_file() or hash_file(target) != expected:
+                raise ValueError(f"pinned nxrecomp file modified or missing: {rel}")
+        return str(meta["commit"])
     common = ["git", "-C", str(path)]
-    result = subprocess.run(common + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    result = subprocess.run(common + ["rev-parse", "HEAD"], check=True, capture_output=True)
     diff = subprocess.run(common + ["status", "--porcelain", "--untracked-files=no", "--", "."],
-                          check=True, capture_output=True, text=True)
-    if diff.stdout.strip():
+                          check=True, capture_output=True)
+    diff_text = (diff.stdout or b"").decode("utf-8", errors="replace").strip()
+    if diff_text:
         raise ValueError("the pinned nxrecomp tracked files were modified")
-    return result.stdout.strip()
+    return (result.stdout or b"").decode("utf-8", errors="replace").strip()
 
 
 def hash_file(path):

@@ -48,7 +48,11 @@ def import_archive(directory, profile):
     source = directory / name
     if source.stat().st_size > 4 << 20 or digest(source.read_bytes()).hex() != expected:
         raise ValueError(f"Unverified mod archive: {name}")
-    names = subprocess.check_output(["tar.exe", "-tf", str(source)], text=True).splitlines()
+    raw_names = subprocess.check_output(["tar.exe", "-tf", str(source)])
+    try:
+        names = raw_names.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        names = raw_names.decode("mbcs" if hasattr(raw_names, "decode") else "latin-1", errors="replace").splitlines()
     resources = {}
     for member in names:
         if not re.fullmatch(r"[A-Za-z0-9 _-]+/romfs/menu/image/[a-z0-9_]+\.wilay", member):

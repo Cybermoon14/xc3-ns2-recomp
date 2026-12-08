@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -15,8 +16,10 @@ public partial class MainWindow
     private sealed record ProvisionItem(string Id, string Name, int SizeMib, string Source);
 
     private sealed record DependencyStatus(
+        bool BundledToolchain,
         bool ReadyForNativeBuild,
         bool ReadyToProvision,
+        bool NeedsOfflineLocalSetup,
         List<string> MissingSystem,
         List<ProvisionItem> MissingProvisionable,
         int EstimatedDownloadMib,
@@ -24,8 +27,11 @@ public partial class MainWindow
         string? ToolchainJson,
         string? Error);
 
+    private sealed record ErrorDiagnostic(string Category, string Suggestion);
+
     private sealed record InstallErrorInfo(
         string Stage,
+        string Category,
         string Message,
         int ExitCode,
         string Detail,
@@ -54,7 +60,21 @@ public partial class MainWindow
 
     private string ResolvePythonExecutable()
     {
+        // 1. Prefer bundled portable Python 3.11 inside toolchain/python/python.exe
+        var bundled = Path.Combine(AppContext.BaseDirectory, "toolchain", "python", "python.exe");
+        if (File.Exists(bundled)) return Path.GetFullPath(bundled);
+
+        // 2. Explicit configured override
         if (!string.IsNullOrWhiteSpace(paths.Python) && File.Exists(paths.Python)) return paths.Python;
+
+        // 3. Host PATH (excluding Microsoft Store WindowsApps stub)
+        foreach (var pathDir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var probe = Path.Combine(pathDir.Trim(), "python.exe");
+            if (File.Exists(probe) && !probe.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase)) return probe;
+        }
+
+        // 4. Standard user/system Python 3.11+ locations
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string[] candidates =
         [
@@ -64,27 +84,25 @@ public partial class MainWindow
             @"C:\Python311\python.exe",
             @"C:\Python312\python.exe"
         ];
-        foreach (var pathDir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var probe = Path.Combine(pathDir.Trim(), "python.exe");
-            if (File.Exists(probe) && !probe.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase)) return probe;
-        }
         foreach (var c in candidates)
             if (File.Exists(c)) return c;
         return string.IsNullOrWhiteSpace(paths.Python) ? "python" : paths.Python;
     }
 
-    private static string? ResolvePwshExecutable()
+    private static string? ResolvePowerShellExecutable()
     {
+        // Prefer PowerShell 7 if present, fall back seamlessly to built-in Windows PowerShell 5.1
         foreach (var pathDir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             var probe = Path.Combine(pathDir.Trim(), "pwsh.exe");
             if (File.Exists(probe)) return probe;
         }
+        var sysRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows";
         string[] candidates =
         [
             @"C:\Program Files\PowerShell\7\pwsh.exe",
-            @"C:\Program Files\PowerShell\7-preview\pwsh.exe"
+            @"C:\Program Files\PowerShell\7-preview\pwsh.exe",
+            Path.Combine(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         ];
         foreach (var c in candidates)
             if (File.Exists(c)) return c;
@@ -170,7 +188,6 @@ public partial class MainWindow
         if (string.IsNullOrWhiteSpace(line)) return;
         var trimmed = line.Trim();
 
-        // Parse structured provisioning markers [PROV k/8]
         var provM = Regex.Match(trimmed, @"^\[PROV\s+(\d+)/(\d+)\]\s*(.+)$");
         if (provM.Success)
         {
@@ -184,7 +201,6 @@ public partial class MainWindow
             return;
         }
 
-        // Parse structured installation stage markers [STAGE k/6]
         var stageM = Regex.Match(trimmed, @"^\[STAGE\s+(\d+)/(\d+)\]\s*(.+)$");
         if (stageM.Success)
         {
@@ -192,12 +208,11 @@ public partial class MainWindow
             installStageIndex = idx;
             installCurrentStage = $"{idx + 1}. {stageM.Groups[3].Value.Trim()}";
             installCurrentOp = stageM.Groups[3].Value.Trim();
-            installMeasurableProgress = null; // indeterminate unless sub-stage emits measurable counts
+            installMeasurableProgress = null;
             Build();
             return;
         }
 
-        // Parse measurable sub-progress when backend reports real counts (e.g. "42/153" objects or "batch 10/120")
         var fracM = Regex.Match(trimmed, @"\b(\d+)\s*/\s*(\d+)\b");
         if (fracM.Success && int.TryParse(fracM.Groups[1].Value, out int done) && int.TryParse(fracM.Groups[2].Value, out int total) && total >= 5 && done <= total)
         {
@@ -230,61 +245,117 @@ public partial class MainWindow
         }
     }
 
-    private void SetInstallError(string stage, string message, int exitCode, string detail, string suggestion, Func<Task>? retry = null)
+    private void SetInstallError(string stage, string message, int exitCode, string detail, ErrorDiagnostic diag, Func<Task>? retry = null)
     {
-        lastInstallError = new InstallErrorInfo(stage, message, exitCode, detail, suggestion, retry);
-        statusText = $"{stage} failed (exit {exitCode}): {message}";
+        lastInstallError = new InstallErrorInfo(stage, diag.Category, message, exitCode, detail, diag.Suggestion, retry);
+        statusText = $"{stage} failed [{diag.Category}] (exit {exitCode}): {message}";
         statusIsError = true;
-        AppendPersistentLog($"ERROR [{stage}] exit={exitCode}: {message}\n{detail}");
+        AppendPersistentLog($"ERROR [{stage}] category={diag.Category} exit={exitCode}: {message}\n{detail}");
         Build();
         Viewport.ScrollToTop();
     }
 
-    private static string SuggestFixForError(string detail)
+    private void SetInstallError(string stage, string message, int exitCode, string detail, string suggestion, Func<Task>? retry = null)
+        => SetInstallError(stage, message, exitCode, detail, new ErrorDiagnostic("Installation Error", suggestion), retry);
+
+    private static ErrorDiagnostic ClassifyInstallError(string detail, int exitCode = -1, Exception? launchException = null)
     {
-        var lower = detail.ToLowerInvariant();
+        var lower = (detail ?? "").ToLowerInvariant();
+
+        // 1. Genuine Missing Python (ONLY when process spawn failed for python, NEVER when Python printed a traceback!)
+        if (launchException is Win32Exception && lower.Contains("python"))
+            return new("Missing Python", "Re-extract the complete release ZIP (which bundles portable Python 3.11 under toolchain\\python) or verify python.exe is accessible.");
+        if ((lower.Contains("python.exe was not found") || lower.Contains("cannot start python worker")) && !lower.Contains("traceback (most recent call last)"))
+            return new("Missing Python", "Re-extract the complete release ZIP so toolchain\\python\\python.exe is present, then click Retry.");
+
+        // 2. Unsupported Python version
+        if (lower.Contains("python 3.11") && (lower.Contains("requires") || lower.Contains("unsupported") || lower.Contains("too old")))
+            return new("Unsupported Python Version", "Use the bundled portable Python 3.11 under toolchain\\python\\python.exe.");
+
+        // 3. Process enumeration failure / running game lock
+        if (lower.Contains("processenumerationerror") || lower.Contains("createtoolhelp32snapshot") ||
+            lower.Contains("process32firstw") || lower.Contains("process32nextw") || lower.Contains("process enumeration"))
+            return new("Process Enumeration Failure", "Windows blocked process enumeration, so Ouroboros safely paused to avoid corrupting a running game. Check antivirus/security rules and click Retry.");
         if (lower.Contains("close xc3"))
-            return "Close Xenoblade Chronicles 3 completely, then click Retry.";
-        if (lower.Contains("insufficient space"))
-            return "Free disk space on the destination drive (at least 40 GiB for NUP or 8 GiB for extracted dumps) or select another drive.";
-        if (lower.Contains("empty") && lower.Contains("directory"))
-            return "Choose a clean empty destination folder (or delete partial non-resumable files) and click Retry.";
-        if (lower.Contains("msvc") || lower.Contains("build tools") || lower.Contains("clang_cl"))
-            return "Install Visual Studio 2022 C++ Build Tools (including C++ Clang Compiler for Windows) from official Microsoft Downloads, then click Check Dependencies.";
-        if (lower.Contains("pwsh"))
-            return "Install PowerShell 7 (pwsh) from https://github.com/PowerShell/PowerShell/releases, then restart the launcher.";
-        if (lower.Contains("python"))
-            return "Install Python 3.11+ from https://www.python.org/downloads/windows/ and ensure it is added to PATH.";
-        if (lower.Contains("dotnet"))
-            return "Install the .NET 10 SDK from https://dotnet.microsoft.com/en-us/download/dotnet/10.0 to compile the local shader translator.";
-        if (lower.Contains("sha-256") || lower.Contains("download failed"))
-            return "Check your internet connection and click Retry. Partial downloads are discarded automatically.";
-        if (lower.Contains("unsupported") || lower.Contains("program id") || lower.Contains("display version"))
-            return "Verify that your input is an authorized plaintext Xenoblade Chronicles 3 Nintendo Switch 2 Edition 3.0.0 (Program ID 040074F013262001).";
-        return "Inspect the detailed log below or click Copy Diagnostics to review the full error output, then click Retry.";
+            return new("Game Running", "Close Xenoblade Chronicles 3 completely, then click Retry.");
+
+        // 4. Encoding / decoding error
+        if (lower.Contains("unicodedecodeerror") || lower.Contains("unicodeencodeerror") ||
+            lower.Contains("codec can't decode") || lower.Contains("invalid start byte"))
+            return new("Encoding / Decoding Error", "A subprocess emitted non-UTF-8 output for the active Windows code page. Click Copy Diagnostics and share the exact traceback.");
+
+        // 5. Permission / file-lock errors
+        if (lower.Contains("permissionerror") || lower.Contains("unauthorizedaccessexception") ||
+            lower.Contains("access is denied") || lower.Contains("winerror 5") || lower.Contains("another preparation is using"))
+            return new("Permission Error", "Choose a user-writable folder (such as M:\\XenobladeChronicles3), ensure no other installer or antivirus lock holds files open, then click Retry.");
+
+        // 6. Insufficient storage
+        if (lower.Contains("insufficient space") || lower.Contains("insufficient free space") ||
+            lower.Contains("no space left") || lower.Contains("enospc"))
+            return new("Insufficient Storage", "Free disk space on the destination drive (~40 GiB for NUP or ~8 GiB for extracted dumps) or select another drive.");
+
+        // 7. Shader translation / SPIR-V failures
+        if (lower.Contains("spirv_harness") || lower.Contains("spirv-val") || lower.Contains("shader parity") ||
+            lower.Contains("shader corpus") || lower.Contains("sured"))
+            return new("Shader Translation Failure", "Verify your source archives and toolchain\\translator\\spirv_harness.exe integrity, then click Retry to resume from the last valid batch checkpoint.");
+
+        // 8. Native compilation / linking failures
+        if (lower.Contains("clang-cl") || lower.Contains("lld-link") || lower.Contains("cmake") ||
+            lower.Contains("ninja") || lower.Contains("lifted-r3") || lower.Contains("compile the generic runtime") ||
+            lower.Contains("link.exe") || lower.Contains("glslangvalidator"))
+            return new("Compilation Failure", "Inspect the compiler/CMake output via Open Log or Copy Diagnostics. Existing completed checkpoints are preserved when you click Retry.");
+
+        // 9. Invalid game source / destination input
+        if (lower.Contains("unsupported") || lower.Contains("program id") || lower.Contains("display version") ||
+            lower.Contains("incomplete nup") || lower.Contains("different nup") ||
+            (lower.Contains("empty") && lower.Contains("directory")) || lower.Contains("choose a new directory"))
+            return new("Invalid Input", "Verify your input is an authorized Xenoblade Chronicles 3 Switch 2 Edition 3.0.0 plaintext .nup or extracted dump (Program ID 040074F013262001) and pick a clean or resumable destination.");
+
+        // 10. Missing / corrupted dependencies or network error
+        if (lower.Contains("missing") || lower.Contains("sha-256") || lower.Contains("sha-512") ||
+            lower.Contains("download failed") || lower.Contains("toolchain") || lower.Contains("msvc") || lower.Contains("winsdk"))
+            return new("Missing Dependencies", "Check your internet connection for official Microsoft SDK/CRT provisioning or re-extract the complete release ZIP, then click Retry.");
+
+        return new("Installation Error", "Review the exact error message via Open Log or Copy Diagnostics, then click Retry.");
+    }
+
+    private static string ExtractMeaningfulErrorLine(string detail)
+    {
+        var lines = (detail ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .ToArray();
+        if (lines.Length == 0) return "Operation failed without diagnostic output.";
+        // For Python tracebacks, prefer the final exception line rather than "Traceback (most recent call last):"
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            if (Regex.IsMatch(lines[i], @"^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception):"))
+                return lines[i];
+        }
+        return lines[0];
     }
 
     private async Task<DependencyStatus> CheckDependenciesAsync()
     {
-        if (depCheckBusy) return depStatus ?? new(false, false, [], [], 0, new(), null, "Check already running.");
+        if (depCheckBusy) return depStatus ?? new(false, false, false, false, [], [], 0, new(), null, "Check already running.");
         depCheckBusy = true;
         try
         {
-            var pwsh = ResolvePwshExecutable();
+            var shell = ResolvePowerShellExecutable();
             var script = Path.Combine(AppContext.BaseDirectory, "launcher", "provision_dependencies.ps1");
-            if (pwsh is null)
+            if (shell is null)
             {
-                depStatus = new(false, false, ["pwsh"], [], 0, new(), null, "PowerShell 7 (pwsh.exe) was not found.");
+                depStatus = new(false, false, false, false, ["powershell"], [], 0, new(), null, "Windows PowerShell executable was not found.");
                 return depStatus;
             }
             if (!File.Exists(script))
             {
-                depStatus = new(false, false, [], [], 0, new(), null, $"Missing launcher script: {script}");
+                depStatus = new(false, false, false, false, [], [], 0, new(), null, $"Missing launcher script: {script}");
                 return depStatus;
             }
 
             var depsRoot = ResolveDepsRoot();
-            var psi = new ProcessStartInfo(pwsh)
+            var psi = new ProcessStartInfo(shell)
             {
                 WorkingDirectory = AppContext.BaseDirectory,
                 UseShellExecute = false,
@@ -304,7 +375,7 @@ public partial class MainWindow
             psi.ArgumentList.Add("-DepsRoot");
             psi.ArgumentList.Add(depsRoot);
 
-            using var proc = Process.Start(psi) ?? throw new IOException("Unable to start pwsh.exe for dependency check.");
+            using var proc = Process.Start(psi) ?? throw new IOException("Unable to start PowerShell for dependency check.");
             var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = proc.StandardError.ReadToEndAsync();
             await proc.WaitForExitAsync();
@@ -312,7 +383,7 @@ public partial class MainWindow
             var stderr = await stderrTask;
             if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
             {
-                depStatus = new(false, false, [], [], 0, new(), null, $"Dependency check failed (exit {proc.ExitCode}): {stderr.Trim()}");
+                depStatus = new(false, false, false, false, [], [], 0, new(), null, $"Dependency check failed (exit {proc.ExitCode}): {stderr.Trim()}");
                 return depStatus;
             }
 
@@ -354,18 +425,18 @@ public partial class MainWindow
                 ? foundTc
                 : FindExistingToolchainJson();
 
+            bool bundled = rootEl.TryGetProperty("bundled_toolchain", out var bt) && bt.ValueKind == JsonValueKind.True;
             bool readyNative = rootEl.TryGetProperty("ready_for_native_build", out var rn) && rn.ValueKind == JsonValueKind.True;
-            if (!readyNative && tcJson != null && File.Exists(tcJson) && missingSys.Count == 0 && provItems.Count == 0)
-                readyNative = true;
             bool readyProv = rootEl.TryGetProperty("ready_to_provision", out var rp) && rp.ValueKind == JsonValueKind.True;
+            bool needsOffline = rootEl.TryGetProperty("needs_offline_local_setup", out var no) && no.ValueKind == JsonValueKind.True;
             int estMib = rootEl.TryGetProperty("estimated_download_mib", out var em) && em.TryGetInt32(out int totalMib) ? totalMib : 0;
 
-            depStatus = new DependencyStatus(readyNative, readyProv, missingSys, provItems, estMib, det, tcJson, null);
+            depStatus = new DependencyStatus(bundled, readyNative, readyProv, needsOffline, missingSys, provItems, estMib, det, tcJson, null);
             return depStatus;
         }
         catch (Exception ex)
         {
-            depStatus = new(false, false, [], [], 0, new(), null, ex.Message);
+            depStatus = new(false, false, false, false, [], [], 0, new(), null, ex.Message);
             return depStatus;
         }
         finally
@@ -377,19 +448,19 @@ public partial class MainWindow
 
     private async Task<string?> ProvisionDependenciesAsync(string depsRoot)
     {
-        var pwsh = ResolvePwshExecutable();
-        if (pwsh is null)
+        var shell = ResolvePowerShellExecutable();
+        if (shell is null)
         {
-            SetInstallError("Dependency Provisioning", "PowerShell 7 (pwsh.exe) is not installed.", -1,
-                "pwsh.exe was not found on PATH or under C:\\Program Files\\PowerShell\\7.",
-                SuggestFixForError("pwsh"), () => InstallGameAsync(authorizedProvision: true));
+            SetInstallError("Dependency Provisioning", "Windows PowerShell executable is not available.", -1,
+                "Neither pwsh.exe nor Windows PowerShell 5.1 was found.",
+                ClassifyInstallError("missing powershell"), () => InstallGameAsync(authorizedProvision: true));
             return null;
         }
         var script = Path.Combine(AppContext.BaseDirectory, "launcher", "provision_dependencies.ps1");
         if (!File.Exists(script))
         {
             SetInstallError("Dependency Provisioning", "Missing launcher/provision_dependencies.ps1.", -1,
-                $"Expected script at: {script}", "Re-extract the complete release ZIP archive.");
+                $"Expected script at: {script}", ClassifyInstallError("missing script"));
             return null;
         }
 
@@ -397,7 +468,7 @@ public partial class MainWindow
         var token = operation.Token;
         installStageIndex = 1;
         installCurrentStage = "2. Dependencies & Preparation";
-        installCurrentOp = "Starting official dependency provisioning…";
+        installCurrentOp = "Preparing portable toolchain and dependencies…";
         installMeasurableProgress = 0;
         StartElapsedTimer();
         log.Clear();
@@ -409,7 +480,7 @@ public partial class MainWindow
         AppendPersistentLog($"=== PROVISIONING START: DepsRoot={depsRoot} ===");
         try
         {
-            var psi = new ProcessStartInfo(pwsh)
+            var psi = new ProcessStartInfo(shell)
             {
                 WorkingDirectory = AppContext.BaseDirectory,
                 UseShellExecute = false,
@@ -446,16 +517,16 @@ public partial class MainWindow
             if (token.IsCancellationRequested)
             {
                 SetInstallError("Dependency Provisioning", "Dependency provisioning was canceled by user.", -1,
-                    "Canceled safely. You can click Retry to resume.", "Click Retry when ready.",
+                    "Canceled safely. You can click Retry to resume.", new ErrorDiagnostic("Canceled", "Click Retry when ready."),
                     () => InstallGameAsync(authorizedProvision: true));
                 return null;
             }
             if (proc.ExitCode != 0 || !File.Exists(outDesc))
             {
                 var detail = string.IsNullOrEmpty(stderr) ? log.ToString() : stderr;
-                var firstLine = detail.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Provisioning failed.";
+                var firstLine = ExtractMeaningfulErrorLine(detail);
                 SetInstallError("Dependency Provisioning", firstLine, proc.ExitCode, detail,
-                    SuggestFixForError(detail), () => InstallGameAsync(authorizedProvision: true));
+                    ClassifyInstallError(detail, proc.ExitCode), () => InstallGameAsync(authorizedProvision: true));
                 return null;
             }
             return Path.GetFullPath(outDesc);
@@ -463,7 +534,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             SetInstallError("Dependency Provisioning", ex.Message, -1, ex.ToString(),
-                SuggestFixForError(ex.Message), () => InstallGameAsync(authorizedProvision: true));
+                ClassifyInstallError(ex.Message, -1, ex), () => InstallGameAsync(authorizedProvision: true));
             return null;
         }
         finally
@@ -485,15 +556,13 @@ public partial class MainWindow
             if (!destDrive.IsReady)
                 return (false, "", $"Destination drive {destRoot} is not ready.");
 
-            // NUP: ~30 GiB staged content + ~3.5 GiB CPU/link/shaders + ~2.5 GiB _toolchain + ~4 GiB transient headroom = ~40 GiB
-            // Extracted: ~3.5 GiB CPU/link/shaders + ~2.5 GiB _toolchain + ~2 GiB transient = ~8 GiB
             long requiredDestBytes = isNup
                 ? Math.Max(residentBytes, 30L << 30) + (10L << 30)
                 : (8L << 30);
 
             var sysRoot = Path.GetPathRoot(Path.GetTempPath()) ?? @"C:\";
             var sysDrive = new DriveInfo(sysRoot);
-            long requiredSysBytes = 2L << 30; // 2 GiB safety margin on system drive
+            long requiredSysBytes = 2L << 30;
 
             bool sameDrive = string.Equals(destDrive.Name, sysDrive.Name, StringComparison.OrdinalIgnoreCase);
             var summary = sameDrive
@@ -524,33 +593,32 @@ public partial class MainWindow
         {
             SetInstallError("Pre-flight Check", "Xenoblade Chronicles 3 is currently running.", -1,
                 "Close xc3.exe before installing or modifying game files.",
-                "Close the running game window, then click Retry.", () => InstallGameAsync(authorizedProvision));
+                ClassifyInstallError("Close XC3"), () => InstallGameAsync(authorizedProvision));
             return;
         }
 
         lastInstallError = null;
         depAuthRequested = false;
 
-        // 0. Validate inputs visibly (NEVER silently ignore!)
         if (string.IsNullOrWhiteSpace(gameSource))
         {
             SetInstallError("Input Validation", "No game source selected.", -1,
                 "Select your authorized Xenoblade Chronicles 3 Switch 2 Edition 3.0.0 plaintext .nup package or extracted folder first.",
-                "Click 'Select NUP' or 'Select folder' above, then click Install Game.");
+                new ErrorDiagnostic("Invalid Input", "Click 'Select NUP' or 'Select folder' above, then click Install Game."));
             return;
         }
         if (!File.Exists(gameSource) && !Directory.Exists(gameSource))
         {
             SetInstallError("Input Validation", "Selected game source path does not exist.", -1,
                 $"Path not found: {gameSource}",
-                "Verify the drive is connected and re-select your NUP file or extracted folder.");
+                new ErrorDiagnostic("Invalid Input", "Verify the drive is connected and re-select your NUP file or extracted folder."));
             return;
         }
         if (string.IsNullOrWhiteSpace(destination))
         {
             SetInstallError("Input Validation", "No destination folder selected.", -1,
                 "Choose a destination folder (for example, M:\\XenobladeChronicles3) with sufficient free space.",
-                "Click 'Select folder' next to Destination, then click Install Game.");
+                new ErrorDiagnostic("Invalid Input", "Click 'Select folder' next to Destination, then click Install Game."));
             return;
         }
 
@@ -572,7 +640,7 @@ public partial class MainWindow
                 if (lastInstallError == null)
                 {
                     SetInstallError("Verify Game Data", "Game source verification failed.", -1,
-                        log.ToString(), SuggestFixForError(log.ToString()), () => InstallGameAsync(authorizedProvision));
+                        log.ToString(), ClassifyInstallError(log.ToString()), () => InstallGameAsync(authorizedProvision));
                 }
                 return;
             }
@@ -585,50 +653,59 @@ public partial class MainWindow
             if (!diskCheck.Ok)
             {
                 SetInstallError("Disk Space Check", diskCheck.ErrorMessage ?? "Insufficient disk space.", -1,
-                    diskCheck.Summary, SuggestFixForError("insufficient space"), () => InstallGameAsync(authorizedProvision));
+                    diskCheck.Summary, ClassifyInstallError("insufficient space"), () => InstallGameAsync(authorizedProvision));
                 return;
             }
 
-            // 3. Detect dependencies
+            // 3. Detect bundled portable toolchain + existing _toolchain + any missing Microsoft SDK/CRT
             installStageIndex = 1;
             installCurrentStage = "2. Dependencies & Preparation";
-            installCurrentOp = "Detecting installed build tools and dependencies…";
+            installCurrentOp = "Verifying bundled portable toolchain and destination dependencies…";
             Build();
 
             var deps = await CheckDependenciesAsync();
             if (!string.IsNullOrWhiteSpace(deps.Error))
             {
                 SetInstallError("Dependency Detection", deps.Error, -1, deps.Error,
-                    SuggestFixForError(deps.Error), () => InstallGameAsync(authorizedProvision));
+                    ClassifyInstallError(deps.Error), () => InstallGameAsync(authorizedProvision));
                 return;
             }
             if (deps.MissingSystem.Count > 0)
             {
                 var sysList = string.Join(", ", deps.MissingSystem);
                 SetInstallError("Missing System Prerequisites",
-                    $"Required host build tools are not installed: {sysList}",
+                    $"Required tools are missing: {sysList}",
                     -1,
-                    $"Missing host tools: {sysList}\nInstall Visual Studio 2022 Build Tools (Desktop C++ + Clang), .NET 10 SDK, Python 3.11+, Git, CMake, Ninja, NASM, and PowerShell 7 from official sources (see docs/BUILD.md).",
-                    "Install the missing official host tools listed above, then click Retry.",
+                    $"Missing tools: {sysList}\nRe-extract the complete self-contained preview ZIP (toolchain\\ directory) or see docs/BUILD.md.",
+                    new ErrorDiagnostic("Missing Dependencies", "Re-extract the complete self-contained ZIP archive so the toolchain\\ folder is intact, then click Retry."),
                     () => InstallGameAsync(authorizedProvision));
                 return;
             }
 
             var toolchainPath = deps.ToolchainJson;
-            bool needsProvision = string.IsNullOrWhiteSpace(toolchainPath) || !File.Exists(toolchainPath) || deps.MissingProvisionable.Count > 0;
-            if (needsProvision)
+            bool needsDownload = deps.MissingProvisionable.Count > 0;
+            bool needsLocalSetup = !deps.ReadyForNativeBuild || string.IsNullOrWhiteSpace(toolchainPath) || !File.Exists(toolchainPath);
+
+            if (needsDownload && !authorizedProvision)
             {
-                if (!authorizedProvision)
-                {
-                    // Pause and request explicit user authorization BEFORE downloading anything!
-                    depAuthRequested = true;
-                    installCurrentOp = "Awaiting user authorization to download official dependencies…";
-                    Build();
-                    Viewport.ScrollToTop();
-                    return;
-                }
+                // Pause and request explicit user authorization BEFORE downloading external Microsoft packages!
+                depAuthRequested = true;
+                installCurrentOp = "Awaiting user authorization to download official Microsoft SDK/CRT components…";
+                Build();
+                Viewport.ScrollToTop();
+                return;
+            }
+
+            if (needsDownload || needsLocalSetup)
+            {
+                // Runs offline local setup (0 MiB downloaded) when only descriptor/bundled archive unpack is needed,
+                // or downloads authorized official Microsoft SDK/CRT when needsDownload is true.
                 toolchainPath = await ProvisionDependenciesAsync(ResolveDepsRoot());
                 if (string.IsNullOrWhiteSpace(toolchainPath)) return;
+            }
+            else
+            {
+                AppendPersistentLog($"Reusing existing verified toolchain descriptor: {toolchainPath}");
             }
 
             // 4. Execute full source build (stages 2..6 emitted live by clean_install.py)
@@ -645,7 +722,7 @@ public partial class MainWindow
                 {
                     SetInstallError(installCurrentStage.Length > 0 ? installCurrentStage : "Installation",
                         "Installation did not complete.", -1, log.ToString(),
-                        SuggestFixForError(log.ToString()), () => InstallGameAsync(authorizedProvision: true));
+                        ClassifyInstallError(log.ToString()), () => InstallGameAsync(authorizedProvision: true));
                 }
                 return;
             }
@@ -668,7 +745,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             SetInstallError(installCurrentStage.Length > 0 ? installCurrentStage : "Install Game",
-                ex.Message, -1, ex.ToString(), SuggestFixForError(ex.Message),
+                ex.Message, -1, ex.ToString(), ClassifyInstallError(ex.ToString(), -1, ex),
                 () => InstallGameAsync(authorizedProvision));
         }
         finally
@@ -687,6 +764,7 @@ public partial class MainWindow
         sb.AppendLine($"Stage: {lastInstallError?.Stage ?? installCurrentStage}");
         if (lastInstallError != null)
         {
+            sb.AppendLine($"Category: {lastInstallError.Category}");
             sb.AppendLine($"Exit Code: {lastInstallError.ExitCode}");
             sb.AppendLine($"Message: {lastInstallError.Message}");
             sb.AppendLine($"Suggestion: {lastInstallError.Suggestion}");

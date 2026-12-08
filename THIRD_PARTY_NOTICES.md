@@ -48,6 +48,22 @@ The build scripts (`tools/prepare_m6_deps.ps1` and `launcher/build_translator.ps
 
 Because these archives are licensed under **CC BY-NC-ND 4.0** (NoDerivatives), **neither the original archives nor converted overlays are included in this repository or in any release package**. Users who wish to use them must download the original unmodified archives directly from their authors and import them locally via the launcher's **Mods** tab.
 
+## Portable Toolchain Components Bundled in Windows Release Packages
+
+The downloadable Windows preview ZIP (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`) bundles legally redistributable open-source build tools under `toolchain\` (not committed to Git) so end users do not need to install developer environments manually. Full component versions, official URLs, SHA-256 hashes, and licenses are recorded in `DEPENDENCIES.json` inside the release package:
+
+- **Python 3.11.9 Embeddable** — **PSF-2.0**. [python.org](https://www.python.org/)
+- **Pillow 12.1.1** (`MIT-CMU`), **zstandard 0.23.0** (`BSD-3-Clause`), **capstone 5.0.9** (`BSD-3-Clause`), **lz4 4.4.4** (`BSD-3-Clause`).
+- **LLVM 19.1.7 (`clang-cl`, `lld-link`, `llvm-lib`, `llvm-ar`, `llvm-rc`, `llvm-mt`, `llvm-cvtres`)** — **Apache-2.0 WITH LLVM-exception**. [llvm.org](https://llvm.org/)
+- **CMake 3.31.6** — **BSD-3-Clause**. [cmake.org](https://cmake.org/)
+- **Ninja 1.12.1** — **Apache-2.0**. [ninja-build.org](https://ninja-build.org/)
+- **NASM 2.16.03** — **BSD-2-Clause**. [nasm.us](https://www.nasm.us/)
+- **Khronos glslang 16.7.0 (`glslangValidator`)** — **BSD-3-Clause / Apache-2.0**. [KhronosGroup/glslang](https://github.com/KhronosGroup/glslang)
+- **MinGW-w64 / GCC Runtime Libraries (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`)** — **GPL-3.0 WITH GCC-exception-3.1** / **MIT** (required by MSYS2 UCRT64 `spirv-val.exe` and media codecs).
+- **Precompiled Generic SURED Shader Translator (`spirv_harness.exe`)** — Built solely from pinned open-source upstream components (Ryubing `MIT` + `xc2-ns2-recomp` `GPL-3.0/MIT` + `tools/patch_r4_sured.py`) with zero game-derived inputs.
+
+Proprietary Microsoft components (**Windows SDK C++** and **Visual C++ CRT headers/libraries**) are **not** bundled in the release ZIP and are acquired only directly from official Microsoft servers (`api.nuget.org` / `download.visualstudio.microsoft.com`) after explicit user consent.
+
 ## Project Branding Artwork
 
 - `assets/branding/ouroboros-logo.png` and the derived `assets/branding/ouroboros.ico` are AI-generated fan artwork created for Project Ouroboros. They are not official Nintendo or MONOLITH SOFT promotional assets.

@@ -1,9 +1,11 @@
 [CmdletBinding()]
 param(
     [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'local/m6-deps'),
+    [string]$LocalCache,
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
 $target = [IO.Path]::GetFullPath($Output)
 if (!$VerifyOnly) { New-Item -ItemType Directory -Force -Path $target | Out-Null }
 $existing = Join-Path $env:LOCALAPPDATA 'nxrt/deps'
@@ -18,10 +20,13 @@ $packages = @(
 foreach ($entry in $packages) {
     $key,$filename,$url,$digest = $entry
     $archive = Join-Path $target $filename
+    $bundled = if ($LocalCache) { Join-Path $LocalCache $filename } else { $null }
     $old = Join-Path $existing $filename
     if (-not (Test-Path -LiteralPath $archive)) {
         if ($VerifyOnly) { throw "Missing pinned source archive: $filename" }
-        if ((Test-Path -LiteralPath $old) -and (Get-FileHash -LiteralPath $old).Hash -ieq $digest) {
+        if ($bundled -and (Test-Path -LiteralPath $bundled -PathType Leaf) -and (Get-FileHash -LiteralPath $bundled).Hash -ieq $digest) {
+            Copy-Item -LiteralPath $bundled -Destination $archive
+        } elseif ((Test-Path -LiteralPath $old -PathType Leaf) -and (Get-FileHash -LiteralPath $old).Hash -ieq $digest) {
             Copy-Item -LiteralPath $old -Destination $archive
         } else {
             $partial = "$archive.part"

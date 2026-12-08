@@ -1,28 +1,31 @@
 # Quick Start
 
-This guide covers preparing a local Windows installation of **Xenoblade Chronicles 3 — Nintendo Switch 2 Edition (`3.0.0`, Program ID `040074F013262001`)** using the Project Ouroboros launcher.
+This guide covers installing **Xenoblade Chronicles 3 — Nintendo Switch 2 Edition (`3.0.0`, Program ID `040074F013262001`)** using the self-contained Project Ouroboros Windows preview package.
 
 ## Prerequisites
 
-Before running **Build from Source**, ensure you have:
+You only need:
 
 1. Your own legally acquired and authorized **plaintext NUP** or **extracted game directory** (`exefs` + `content`) for version `3.0.0` (`040074F013262001`).
-2. A prepared local build toolchain descriptor (`toolchain.json`) pointing to the documented external build prerequisites (MSVC Build Tools, Windows SDK, `clang-cl`, `CMake`, `Ninja`, `Python 3.11+`, pinned `NXRT`/`nxrecomp` sources, FFmpeg/codec dev kit, and `SPIRV-Tools`). See [Build from Source](BUILD.md).
+2. **Windows 10 or Windows 11 (x64)** (any Windows display language / locale is supported — no `chcp 65001` or system locale change required).
 3. Sufficient SSD free space:
-   - **Plaintext NUP route:** ~32.2 GB for verified staging plus working space for CPU compilation and shader generation.
-   - **Extracted directory route:** Game files remain in place (read-only); only working build and shader space is used in the target installation folder.
+   - **Plaintext NUP route:** ~40 GiB recommended (~34.4 GiB measured during isolated end-to-end validation).
+   - **Extracted directory route:** ~8 GiB recommended (game files remain in place, read-only).
+
+You do **not** need to manually install Python, .NET SDK, CMake, Ninja, NASM, Git, LLVM, PowerShell 7, or Vulkan SDK when using the downloadable Windows preview ZIP — all legally redistributable open-source tools are bundled under `toolchain\`.
+
+Only proprietary **Microsoft Windows SDK C++** (~65 MiB, official NuGet) and **Microsoft Visual C++ 14.44 CRT/Linker** (~77 MiB, official Visual Studio VSIX) are excluded from the ZIP due to Microsoft license restrictions. If not already present on your PC, the launcher requests your explicit consent and downloads them automatically into `<Destination>\_toolchain`.
 
 ## Step-by-Step Setup
 
-1. **Extract the Windows preview ZIP** (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`) to a clean folder (for example, `C:\Games\ProjectOuroboros`). No manual launcher compilation is required.
-2. **Launch `xc3-launcher.exe`** and open the **Installation** tab.
+1. **Extract `xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`** to a clean folder (for example, `C:\Games\ProjectOuroboros`).
+2. **Launch `xc3-launcher.exe`** (English default; 5 languages available under **Language**) and open **Installation**.
 3. **Select your game source & destination:**
    - Choose either **Install from NUP** (`Select NUP`) or **Use Extracted Game Files** (`Select folder`).
-   - Choose a clean destination folder with sufficient free space (~40 GiB for NUP, ~8 GiB for extracted dump).
+   - Choose a clean or resumable destination folder.
 4. **Click `Install Game`:**
-   - The launcher automatically verifies Program ID `040074F013262001` (`3.0.0`), checks disk space across affected drives, detects installed Windows build tools, and asks for your explicit authorization before downloading any missing official build dependencies into `<Destination>\_toolchain`.
-   - Once authorized, it automatically provisions missing official dependencies, prepares game data, lifts and compiles all 153 CPU objects (memory-safe parallelism), links `xc3.exe` with the embedded Ouroboros icon, audits all `121,042` RELR entries, and prepares/validates the `30,776` required Vulkan 1.3 shaders.
-   - Keep the game closed during installation, shader generation, controller artwork import, and save operations.
+   - The launcher verifies Program ID `040074F013262001` (`3.0.0`), checks disk space across affected drives, verifies bundled portable tools, reuses any already-provisioned dependencies under `<Destination>\_toolchain`, requests explicit consent if Microsoft SDK/CRT downloads are needed, prepares game data, compiles all 153 CPU objects (memory-safe parallelism), links `xc3.exe`, audits `121,042` RELR entries, and prepares/validates `30,776` Vulkan 1.3 shaders.
+   - Keep `xc3.exe` closed during installation, shader generation, controller artwork import, and save operations.
 5. **Play:**
    - Once verified, **Play** unlocks automatically on the **Home** screen (`F1` opens in-game settings; `F10` toggles telemetry HUD).
-   - Individual manual steps (`Inspect source`, `Prepare game data`, `Build with Custom Toolchain JSON…`) remain available under **Advanced Preparation Tools**.
+   - Individual manual steps remain available under **Advanced Preparation Tools**.

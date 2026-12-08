@@ -85,13 +85,13 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 
 ## Installation Instructions
 
-1. **Download the Windows preview ZIP** (no manual launcher compilation required) or build from source (`dotnet build launcher/Ouroboros.csproj -c Release`).
+1. **Download & extract the self-contained Windows preview ZIP** (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`). It already bundles the portable open-source toolchain (`Python 3.11 + packages`, `LLVM clang-cl/lld`, `CMake`, `Ninja`, `NASM`, `SPIRV-Tools`, `glslangValidator`, precompiled generic `SURED` shader translator, FFmpeg/codec kit, graphics archives, and pinned upstream `NXRT`/`nxrecomp` sources) — no manual developer tools, PATH edits, or PowerShell commands are required.
 2. **Launch `xc3-launcher.exe`** and open the **Installation** tab.
-3. **Select your game source & destination:** Choose either your authorized plaintext **NUP** package (`Select NUP`) or an **extracted game directory** (`Select folder`, containing `exefs` + `content`), and pick a clean destination folder (~40 GiB free for NUP, ~8 GiB free for extracted dump).
-4. **Click `Install Game`:** The launcher verifies Program ID `040074F013262001` (`3.0.0`), checks disk space across affected drives, detects installed Windows build tools, asks for your explicit authorization before downloading any missing official build dependencies, compiles the runtime (`153` objects, `121,042` RELR), and prepares/validates all `30,776` required Vulkan 1.3 shaders automatically.
+3. **Select your game source & destination:** Choose either your authorized plaintext **NUP** package (`Select NUP`) or an **extracted game directory** (`Select folder`, containing `exefs` + `content`), and pick a clean or resumable destination folder (~40 GiB free for NUP, ~8 GiB free for extracted dump).
+4. **Click `Install Game`:** The launcher verifies Program ID `040074F013262001` (`3.0.0`), checks disk space across affected drives, reuses existing dependencies where present, asks for your explicit consent before downloading proprietary Microsoft Windows SDK / MSVC CRT headers & libraries from official Microsoft servers (if not already present on your PC), compiles the runtime (`153` objects, `121,042` RELR), and prepares/validates all `30,776` required Vulkan 1.3 shaders automatically.
 5. **Play:** Once verified, **Play** unlocks automatically on the Home screen.
 
-For step-by-step instructions and host tool prerequisites, see [docs/QUICKSTART.md](docs/QUICKSTART.md) and [docs/BUILD.md](docs/BUILD.md).
+For step-by-step instructions and dependency details, see [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/BUILD.md](docs/BUILD.md), and `DEPENDENCIES.json` inside the release package.
 
 ---
 

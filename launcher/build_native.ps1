@@ -11,14 +11,28 @@ param(
     [Parameter(Mandatory)][string]$Output,
     [string]$SdkExtraLifter,
     [string]$Nasm,
+    [string]$Python,
+    [string]$Glslang,
     [string]$VerifiedGenericRuntime,
     [switch]$ProfileInstrumentation,
     [switch]$ConfigureOnly
 )
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
 $repo = Split-Path -Parent $PSScriptRoot
 $pin = '8f73e6044b2832d6418ec7a3a1552434c9d80c08'
-if ((git -C $NxrtCheckout rev-parse HEAD) -ne $pin -or
+$stampPath = Join-Path $NxrtCheckout '.ouroboros-pinned-commit.json'
+if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
+    $stamp = Get-Content -LiteralPath $stampPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($stamp.commit -ne $pin) { throw "Unexpected pinned NXRT manifest commit: $($stamp.commit)" }
+    foreach ($prop in $stamp.files.PSObject.Properties) {
+        $f = Join-Path $NxrtCheckout $prop.Name
+        if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing pinned NXRT file: $($prop.Name)" }
+        if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() -ne $prop.Value.ToLowerInvariant()) {
+            throw "Modified pinned NXRT file: $($prop.Name)"
+        }
+    }
+} elseif ((git -C $NxrtCheckout rev-parse HEAD) -ne $pin -or
     (git -C $NxrtCheckout status --porcelain --untracked-files=no)) { throw 'Unexpected or modified NXRT source.' }
 if (!$env:INCLUDE -or !$env:LIB) { throw 'Load an x64 clang-cl/MSVC and Windows SDK environment first.' }
 $nxrt = Join-Path $NxrtCheckout 'third_party/fefw-recomp'
@@ -61,6 +75,8 @@ $settings = @(
     '-DOUROBOROS_R3_SDK_HLE=ON','-DOUROBOROS_R3_NVN=ON','-DOUROBOROS_R3_GFX_RECOVERY=ON',
     '-DOUROBOROS_R5_STABILITY=ON','-DOUROBOROS_R6_PROMPTS=ON','-DOUROBOROS_R7_UI_CATALOG=ON',
     '-DOUROBOROS_SDK_EXTRA_ENTRIES=ON','-DOUROBOROS_SPIRV_XFB_FIX=ON')
+if ($Python) { $settings += "-DPython3_EXECUTABLE=$Python" }
+if ($Glslang) { $settings += "-DOUROBOROS_GLSLANG=$Glslang" }
 if ($ProfileInstrumentation) {
     $resource = (& $ClangCl /clang:-print-resource-dir).Trim()
     $profileRuntime = Join-Path $resource "lib/windows/clang_rt.profile-x86_64.lib"

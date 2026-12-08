@@ -181,9 +181,11 @@ def main() -> int:
 
     profdata = (args.profdata or ROOT / "builds/r3-pgo.profdata").resolve()
     cmd = [str(args.llvm_profdata or DEFAULT_LLVM_PROFDATA), "merge", "-output", str(profdata), str(profraw)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
-        print(f"[pgo-train] llvm-profdata merge failed: {r.stdout} {r.stderr}", flush=True)
+        out = (r.stdout or b"").decode("utf-8", errors="replace")
+        err = (r.stderr or b"").decode("utf-8", errors="replace")
+        print(f"[pgo-train] llvm-profdata merge failed: {out} {err}", flush=True)
         return 1
     print(f"[pgo-train] merged profdata: {profdata} ({profdata.stat().st_size:,} bytes)", flush=True)
     return 0

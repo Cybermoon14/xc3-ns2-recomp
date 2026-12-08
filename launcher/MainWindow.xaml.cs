@@ -734,7 +734,7 @@ public partial class MainWindow : Window
             var msg = AnyGame()
                 ? "Close Xenoblade Chronicles 3 before running preparation tasks."
                 : T("Start by checking your authorized 3.0.0 game data.");
-            SetInstallError(command, msg, -1, msg, SuggestFixForError(msg));
+            SetInstallError(command, msg, -1, msg, ClassifyInstallError(msg));
             return null;
         }
         var pythonExe = ResolvePythonExecutable();
@@ -771,6 +771,13 @@ public partial class MainWindow : Window
             setup.StandardOutputEncoding = Encoding.UTF8;
             setup.StandardErrorEncoding = Encoding.UTF8;
             setup.Environment["PYTHONUTF8"] = "1";
+            // Process-local bundled tool path (never modifies global system PATH)
+            var bundledSpvBin = Path.Combine(AppContext.BaseDirectory, "toolchain", "spirv-tools", "bin");
+            if (Directory.Exists(bundledSpvBin))
+            {
+                var currentPath = setup.Environment.TryGetValue("PATH", out var existingPath) ? existingPath : (Environment.GetEnvironmentVariable("PATH") ?? "");
+                setup.Environment["PATH"] = bundledSpvBin + Path.PathSeparator + currentPath;
+            }
             setup.ArgumentList.Add("-B");
             setup.ArgumentList.Add(paths.Worker);
             setup.ArgumentList.Add("--cancel");
@@ -802,13 +809,13 @@ public partial class MainWindow : Window
             if (task.ExitCode != 0 || last == null)
             {
                 var errDetail = string.IsNullOrWhiteSpace(details) ? (last ?? "Process exited without output.") : details;
-                var firstLine = errDetail.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Worker failed.";
+                var firstLine = ExtractMeaningfulErrorLine(errDetail);
                 SetInstallError(
                     string.IsNullOrWhiteSpace(installCurrentStage) ? $"Worker ({command})" : installCurrentStage,
                     firstLine,
                     task.ExitCode,
                     errDetail,
-                    SuggestFixForError(errDetail),
+                    ClassifyInstallError(errDetail, task.ExitCode),
                     command == "build-install" ? () => InstallGameAsync(authorizedProvision: true) : null);
                 return null;
             }
@@ -833,12 +840,13 @@ public partial class MainWindow : Window
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
         {
+            var errText = e is System.ComponentModel.Win32Exception ? $"Cannot start Python worker ({pythonExe}): {e.Message}" : e.Message;
             SetInstallError(
                 string.IsNullOrWhiteSpace(installCurrentStage) ? $"Worker ({command})" : installCurrentStage,
-                e.Message,
+                errText,
                 -1,
                 e.ToString(),
-                SuggestFixForError(e.Message));
+                ClassifyInstallError(errText, -1, e));
             return null;
         }
         finally

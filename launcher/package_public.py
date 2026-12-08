@@ -16,9 +16,10 @@ EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
     "launcher/Themes/Colors.xaml", "launcher/Themes/Controls.xaml", "launcher/Themes/Typography.xaml",
-    "launcher/backend.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
+    "launcher/backend.py", "launcher/win_process.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
     "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py",
     "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1",
+    "launcher/assemble_portable_toolchain.ps1",
     "launcher/build_profile_variant.py", "launcher/shader-reference-r4.tsv",
     "launcher/shader-reference-exclusions.json", "launcher/archive-fingerprints.json",
     "launcher/toolchain.example.json", "launcher/launcher.paths.example.json",
@@ -41,7 +42,7 @@ def source_file(path):
         return True
     if path.as_posix() in (
         "tests/test_launcher_r7.py","tests/test_standalone_r8.py","tests/test_premium_launcher.py",
-        "tests/test_controller_prompts.py","tests/test_tools.py",
+        "tests/test_controller_prompts.py","tests/test_tools.py","tests/test_locale_and_portable.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",
@@ -62,7 +63,7 @@ def source_file(path):
     return prefix=="tools" and path.stem in TOOLS
 
 
-def package(release,export,archive):
+def package(release,export,archive,portable_toolchain=None):
     if export.exists() or archive.exists():
         raise ValueError("Select a new source export and archive path.")
     tracked=subprocess.check_output(["git","-C",str(ROOT),"ls-files","-z"]).decode("utf-8").split("\0")
@@ -83,21 +84,32 @@ def package(release,export,archive):
     for name in REQUIRED:
         if not (release / name).is_file():
             raise FileNotFoundError(f"Package is missing a standalone source input: {name}")
+    bundled_portable = False
+    if portable_toolchain is not None:
+        tc_src = portable_toolchain.resolve(strict=True)
+        tc_dst = release / "toolchain"
+        shutil.copytree(tc_src, tc_dst, dirs_exist_ok=True)
+        deps_src = tc_dst / "DEPENDENCIES.json"
+        if deps_src.is_file():
+            shutil.move(str(deps_src), str(release / "DEPENDENCIES.json"))
+        bundled_portable = True
     for pdb in list(release.rglob("*.pdb")):
         pdb.unlink()
     for path in release.rglob("*"):
-        if path.name.casefold() in {PRIVATE_HANDOFF,"xc3.exe","launcher.paths.json","launcher.user.json","boot.log","relr.tsv","toolchain.local.json"} or path.suffix.lower() in {
-            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".bin",".pdb",".keys",".7z"
+        if path.name.casefold() in {PRIVATE_HANDOFF,"xc3.exe","launcher.paths.json","launcher.user.json","boot.log","relr.tsv","toolchain.local.json","vcruntime.h","windows.h","kernel32.lib","libcmt.lib"} or path.suffix.lower() in {
+            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".pdb",".keys",".7z"
         }:
             raise ValueError(f"Unexpected public package entry: {path.name}")
-    head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()
+    head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"]).decode("utf-8",errors="replace").strip()
     summary={
         "launcher_version":"0.1.0-preview",
         "source_commit":head,
-        "scope":"initial Windows preview",
+        "scope":"self-contained Windows preview with portable toolchain",
         "default_language":"en-US",
         "supported_languages":["en-US","zh-CN","ja-JP","pt-BR","es-ES"],
+        "bundled_portable_toolchain":bundled_portable,
         "includes_game_runtime":False,
+        "includes_proprietary_microsoft_sdk":False,
         "auto_updater_enabled":False,
         "clean_installation_approved":False,
     }
@@ -108,14 +120,20 @@ def package(release,export,archive):
         "IMPORTANT — BRING YOUR OWN GAME\n"
         "This package does NOT include Xenoblade Chronicles 3, game dumps, ROMs, keys, or shaders.\n"
         "Target version: Xenoblade Chronicles 3 — Nintendo Switch 2 Edition 3.0.0 (Program ID 040074F013262001).\n\n"
+        "SELF-CONTAINED PORTABLE TOOLCHAIN\n"
+        "This archive bundles portable Python 3.11 + packages, LLVM clang-cl/lld, CMake, Ninja, NASM,\n"
+        "SPIRV-Tools, glslangValidator, precompiled generic SURED shader translator, FFmpeg/codec kit,\n"
+        "and pinned upstream runtime/recomp sources under toolchain\\.\n"
+        "Only proprietary Microsoft Windows SDK & MSVC CRT headers/libraries (if not already present on\n"
+        "your PC) are downloaded automatically from official Microsoft servers after your explicit consent.\n\n"
         "QUICK START\n"
         "1. Extract this entire ZIP to a clean folder (for example, C:\\Games\\ProjectOuroboros).\n"
         "2. Double-click xc3-launcher.exe (English default; 5 languages available under Language).\n"
         "3. Open Installation, select your authorized plaintext NUP or extracted dump (exefs + content),\n"
-        "   and choose an empty destination folder (~40 GiB free for NUP, ~8 GiB free for extracted dump).\n"
-        "4. Click Install Game. The launcher checks prerequisites, asks authorization before downloading\n"
-        "   any missing official dependencies, compiles the runtime, validates 30,776 shaders, and enables Play.\n\n"
+        "   and choose an empty or resumable destination folder (~40 GiB free for NUP, ~8 GiB for dump).\n"
+        "4. Click Install Game. No manual developer tools, PATH edits, or PowerShell commands are required.\n\n"
         "Documentation: docs\\QUICKSTART.md, docs\\BUILD.md, docs\\SETTINGS.md, docs\\TROUBLESHOOTING.md\n"
+        "Manifest:      DEPENDENCIES.json, BUILD_INFO.json, SHA256SUMS.txt\n"
         "Repository:    https://github.com/Cybermoon14/xc3-ns2-recomp\n"
         "License:       GPL-3.0 (see LICENSE, THIRD_PARTY_NOTICES.md, and licenses\\)\n"
     )
@@ -141,5 +159,6 @@ if __name__=="__main__":
     cli.add_argument("release",type=Path)
     cli.add_argument("export",type=Path)
     cli.add_argument("archive",type=Path)
+    cli.add_argument("--portable-toolchain",type=Path,default=None)
     args=cli.parse_args()
-    package(args.release,args.export,args.archive)
+    package(args.release,args.export,args.archive,args.portable_toolchain)

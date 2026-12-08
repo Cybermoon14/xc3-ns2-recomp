@@ -19,7 +19,7 @@ COMPONENTS = {
 }
 EXECUTABLES = ("ClangCl","PowerShell","Translator","Validator")
 OPTIONAL = {"CMake": "file", "Ninja": "file", "Git": "file", "Nasm": "file",
-            "VcBin": "dir", "SdkBin": "dir"}
+            "Glslang": "file", "Python": "file", "VcBin": "dir", "SdkBin": "dir"}
 
 
 def digest(path):
@@ -110,11 +110,14 @@ def native_environment(tools, temp_dir=None):
     env["INCLUDE"]=os.pathsep.join(str(p) for p in [tools["VcInclude"],*(tools["SdkInclude"]/name
                                                   for name in ("ucrt","um","shared","winrt"))])
     env["LIB"]=os.pathsep.join(str(p) for p in [tools["VcLibrary"],tools["SdkLibrary"]/"ucrt/x64",tools["SdkLibrary"]/"um/x64"])
-    search = [tools["ClangCl"].parent, tools["Media"] / "bin"]
-    search.extend(tools[key].parent for key in ("CMake", "Ninja", "Git", "Nasm") if key in tools)
+    search = [tools["ClangCl"].parent, tools["Media"] / "bin", tools["Validator"].parent, Path(sys.executable).parent]
+    search.extend(tools[key].parent for key in ("CMake", "Ninja", "Git", "Nasm", "Glslang", "Python") if key in tools)
     search.extend(tools[key] for key in ("VcBin", "SdkBin") if key in tools)
     env["PATH"] = os.pathsep.join((*map(str, search), env.get("PATH", "")))
-    for name in ("cmake", "ninja", "git"):
+    needs_git = not ((tools["Nxrt"] / ".ouroboros-pinned-commit.json").is_file() and
+                     (tools["Lifter"] / ".ouroboros-pinned-commit.json").is_file())
+    required_cli = ("cmake", "ninja", "git") if needs_git else ("cmake", "ninja")
+    for name in required_cli:
         if shutil.which(name, path=env["PATH"]) is None:
             raise ValueError(f"{name} is missing. See docs/BUILD.md for the portable toolchain.")
     return env
@@ -308,12 +311,14 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
          tools_source=[source_root/"launcher"/CPU, source_root/"scripts/build_lifted_r3.py",
                        source_root/"tools/lift_profile.py"], object_outputs=True)
     print("[STAGE 4/6] Compile Runtime", flush=True)
-    native_args = [tools["PowerShell"],"-NoProfile","-File",
+    native_args = [tools["PowerShell"],"-NoProfile","-ExecutionPolicy","Bypass","-File",
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
                    "-GraphicsSources",tools["Graphics"],"-Validator",tools["Validator"],"-ClangCl",tools["ClangCl"],
-                   "-ExeFs",exe_fs,"-CpuOutput",cpu,"-Output",linked]
+                   "-ExeFs",exe_fs,"-CpuOutput",cpu,"-Output",linked,"-Python",sys.executable]
     if "Nasm" in tools:
         native_args.extend(["-Nasm", tools["Nasm"]])
+    if "Glslang" in tools:
+        native_args.extend(["-Glslang", tools["Glslang"]])
     runtime_sources = sorted(path for path in (source_root/"runtime").rglob("*") if path.is_file())
     runtime_sources += sorted((source_root/"localization").glob("*.json"))
     runtime_sources += [source_root/"launcher/build_native.ps1", source_root/"tools/make_ui_catalog.py",

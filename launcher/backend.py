@@ -17,6 +17,7 @@ sys.path[:0] = [str(SOURCE / "launcher"), str(SOURCE / "tools")]
 from audit_nup import Nup, describe_exefs
 from stage_m4_content import stage
 from maintenance import managed, manage_saves, redact, remove_artwork
+from win_process import ProcessEnumerationError, is_process_running
 
 TITLE = "040074f013262001"
 UPGRADE = "010074f013263009"
@@ -46,13 +47,11 @@ def check_cancel():
         raise InterruptedError("Preparation canceled; unpublished files were discarded.")
 
 
-def check_idle():
-    if os.name=="nt":
-        command=Path(os.environ["SystemRoot"])/"System32/tasklist.exe"
-        current=subprocess.run([str(command),"/FI","IMAGENAME eq xc3.exe","/FO","CSV","/NH"],
-                               check=True,capture_output=True,text=True)
-        require(not any(line.lower().startswith('"xc3.exe",') for line in current.stdout.splitlines()),
-                "Close XC3 before changing game files.")
+def check_idle(target="xc3.exe", enumerator=None):
+    if os.name == "nt" or enumerator is not None:
+        names = enumerator() if enumerator is not None else None
+        if is_process_running(target, process_names=names):
+            raise ValueError("Close XC3 before changing game files.")
 
 
 def digest(path):

@@ -147,8 +147,10 @@ def main() -> int:
             f"/Fo{obj}",
             str(cpp),
         ]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        return mod, cpp.name, r.returncode, time.monotonic() - s, (r.stdout + r.stderr).strip()
+        r = subprocess.run(cmd, capture_output=True)
+        out = (r.stdout or b"").decode("utf-8", errors="replace")
+        err = (r.stderr or b"").decode("utf-8", errors="replace")
+        return mod, cpp.name, r.returncode, time.monotonic() - s, (out + err).strip()
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futs = [pool.submit(compile_one, t) for t in to_compile]

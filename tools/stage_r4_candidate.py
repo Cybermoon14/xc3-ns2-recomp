@@ -193,12 +193,12 @@ def stage(base, exe, added, validator, dest, exclude):
         git = ["git", "-C", str(project)]
         revision = changed = None
         if shutil.which("git"):
-            head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True)
+            head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True)
             if head.returncode == 0:
-                revision = head.stdout.strip()
-                status = subprocess.run([*git, "status", "--short", "--untracked-files=no"], capture_output=True, text=True)
+                revision = (head.stdout or b"").decode("utf-8", errors="replace").strip()
+                status = subprocess.run([*git, "status", "--short", "--untracked-files=no"], capture_output=True)
                 if status.returncode == 0:
-                    changed = bool(status.stdout.strip())
+                    changed = bool((status.stdout or b"").decode("utf-8", errors="replace").strip())
         info.update(edition="Performance Edition R4 candidate", status="local_validation_candidate",
                     baseline_git_commit=info.get("git_commit"), packaging_git_commit=revision,
                     packaging_tracked_changes=changed,

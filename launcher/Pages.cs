@@ -129,7 +129,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetInstallError(actionName, ex.Message, -1, ex.ToString(), SuggestFixForError(ex.Message));
+            SetInstallError(actionName, ex.Message, -1, ex.ToString(), ClassifyInstallError(ex.ToString(), -1, ex));
         }
     }
 
@@ -513,7 +513,7 @@ public partial class MainWindow
             var errHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var title = new TextBlock
             {
-                Text = $"Installation Error — {lastInstallError.Stage}",
+                Text = $"Installation Error — {lastInstallError.Stage} [{lastInstallError.Category}]",
                 FontSize = 14, FontWeight = FontWeights.Bold, Foreground = HexBrush("#FF8FA3")
             };
             DockPanel.SetDock(title, Dock.Left);
@@ -737,9 +737,10 @@ public partial class MainWindow
             var pills = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
             (string Key, string Label)[] hostItems =
             [
-                ("python", "Python 3.11+"), ("dotnet_sdk_10", ".NET 10 SDK"), ("msvc_root", "MSVC C++"),
-                ("clang_cl", "LLVM clang-cl"), ("cmake", "CMake"), ("ninja", "Ninja"), ("git", "Git"),
-                ("nasm", "NASM"), ("pwsh", "PowerShell 7"), ("sdk_ver", "Windows SDK"), ("spirv_val", "SPIRV-Tools")
+                ("python", "Python 3.11"), ("clang_cl", "LLVM clang-cl"), ("cmake", "CMake"),
+                ("ninja", "Ninja"), ("nasm", "NASM"), ("spirv_val", "SPIRV-Tools"),
+                ("glslang", "glslang"), ("translator_ready", "SURED Translator"),
+                ("media_ready", "Media Kit"), ("msvc_root", "MSVC CRT"), ("sdk_ver", "Windows SDK")
             ];
             foreach (var (k, lbl) in hostItems)
             {
@@ -752,13 +753,17 @@ public partial class MainWindow
 
             if (depStatus.ReadyForNativeBuild)
             {
-                depStack.Children.Add(new TextBlock { Text = $"All build dependencies ready ({depStatus.ToolchainJson}). Click Install Game to begin.", FontSize = 12, Foreground = ResBrush("SuccessBrush") });
+                depStack.Children.Add(new TextBlock { Text = $"All build dependencies ready ({depStatus.ToolchainJson}). Existing toolchain will be reused with 0 downloads.", FontSize = 12, Foreground = ResBrush("SuccessBrush"), TextWrapping = TextWrapping.Wrap });
+            }
+            else if (depStatus.NeedsOfflineLocalSetup)
+            {
+                depStack.Children.Add(new TextBlock { Text = "Portable toolchain and Microsoft SDK/CRT are ready on this PC (0 MiB download needed). Click Install Game to finish local setup and install.", FontSize = 12, Foreground = ResBrush("SuccessBrush"), TextWrapping = TextWrapping.Wrap });
             }
             else if (depStatus.MissingSystem.Count > 0)
             {
                 depStack.Children.Add(new TextBlock
                 {
-                    Text = $"Install missing host tools first: {string.Join(", ", depStatus.MissingSystem)} (see docs/BUILD.md).",
+                    Text = $"Missing bundled/host tools: {string.Join(", ", depStatus.MissingSystem)}. Re-extract the complete preview ZIP or see docs/BUILD.md.",
                     FontSize = 12, Foreground = HexBrush("#FF8FA3"), TextWrapping = TextWrapping.Wrap
                 });
             }
@@ -766,7 +771,7 @@ public partial class MainWindow
             {
                 depStack.Children.Add(new TextBlock
                 {
-                    Text = $"{depStatus.MissingProvisionable.Count} official build package(s) (~{depStatus.EstimatedDownloadMib} MiB) can be provisioned automatically into {ResolveDepsRoot()} when you click Install Game.",
+                    Text = $"{depStatus.MissingProvisionable.Count} official external package(s) (~{depStatus.EstimatedDownloadMib} MiB, e.g., Microsoft SDK/CRT which cannot be redistributed) will be downloaded into {ResolveDepsRoot()} after your consent when you click Install Game.",
                     FontSize = 12, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap
                 });
             }
