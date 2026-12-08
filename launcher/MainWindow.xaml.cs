@@ -794,10 +794,7 @@ public partial class MainWindow : Window
             while (await task.StandardOutput.ReadLineAsync() is { } line)
             {
                 last = line;
-                AppendPersistentLog(line);
-                if (log.Length < 60000) log.AppendLine(line);
-                if (logControl != null) { logControl.Text = log.ToString(); logControl.ScrollToEnd(); }
-                UpdateLiveProgressFromLine(line);
+                AppendUiLogLine(line);
             }
             await task.WaitForExitAsync();
             var details = (await errors).Trim();

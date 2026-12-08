@@ -19,7 +19,8 @@ COMPONENTS = {
 }
 EXECUTABLES = ("ClangCl","PowerShell","Translator","Validator")
 OPTIONAL = {"CMake": "file", "Ninja": "file", "Git": "file", "Nasm": "file",
-            "Glslang": "file", "Python": "file", "VcBin": "dir", "SdkBin": "dir"}
+            "Glslang": "file", "Python": "file", "LldLink": "file", "LlvmLib": "file",
+            "VcBin": "dir", "SdkBin": "dir"}
 
 
 def digest(path):
@@ -81,8 +82,8 @@ def read_toolchain(path):
     return resolved
 
 
-def safe_compile_jobs():
-    """Clamp parallel C++ compile jobs according to host physical RAM (max 2 on 16 GB hosts)."""
+def host_memory_gib():
+    """Return (total_gib, avail_gib) on Windows, or (None, None) on unsupported platforms."""
     try:
         if os.name == "nt":
             import ctypes
@@ -94,11 +95,38 @@ def safe_compile_jobs():
                             ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
             stat = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX))
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                gib = stat.ullTotalPhys / (1024 ** 3)
-                return 1 if gib < 13.0 else 2
+                scale = 1024 ** 3
+                return stat.ullTotalPhys / scale, stat.ullAvailPhys / scale
     except Exception:
         pass
+    return None, None
+
+
+def host_ram_gib():
+    """Return physical RAM in GiB when available, or None on unsupported platforms."""
+    return host_memory_gib()[0]
+
+
+def safe_compile_jobs():
+    """Clamp parallel heavy C++ shard compile jobs by total and available physical RAM (max 2 on 16 GB hosts)."""
+    gib, avail = host_memory_gib()
+    if avail is not None and avail < 2.2:
+        return 1
+    if gib is not None:
+        if gib < 13.0:
+            return 1
+        if gib < 22.0:
+            return 2
+        return min(4, max(2, (os.cpu_count() or 2) // 2), max(2, int(gib // 7)))
     return 2
+
+
+def safe_native_jobs():
+    """Parallel jobs for lightweight C/C++ runtime targets (nxrt, SDL3, dav1d, xc3 glue)."""
+    gib = host_ram_gib()
+    if gib is not None and gib < 12.0:
+        return 2
+    return min(6, max(4, (os.cpu_count() or 4) // 2))
 
 
 def native_environment(tools, temp_dir=None):
@@ -111,9 +139,21 @@ def native_environment(tools, temp_dir=None):
                                                   for name in ("ucrt","um","shared","winrt"))])
     env["LIB"]=os.pathsep.join(str(p) for p in [tools["VcLibrary"],tools["SdkLibrary"]/"ucrt/x64",tools["SdkLibrary"]/"um/x64"])
     search = [tools["ClangCl"].parent, tools["Media"] / "bin", tools["Validator"].parent, Path(sys.executable).parent]
-    search.extend(tools[key].parent for key in ("CMake", "Ninja", "Git", "Nasm", "Glslang", "Python") if key in tools)
+    search.extend(tools[key].parent for key in ("CMake", "Ninja", "Git", "Nasm", "Glslang", "Python", "PowerShell", "LldLink", "LlvmLib") if key in tools)
     search.extend(tools[key] for key in ("VcBin", "SdkBin") if key in tools)
-    env["PATH"] = os.pathsep.join((*map(str, search), env.get("PATH", "")))
+    # Isolate PATH to resolved toolchain dirs + minimal OS system directories so host dev tools never leak in.
+    system_dirs = []
+    if os.name == "nt":
+        win_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        system_dirs = [win_root / "System32", win_root, win_root / "System32/Wbem", win_root / "System32/WindowsPowerShell/v1.0"]
+    else:
+        system_dirs = [Path("/usr/bin"), Path("/bin")]
+    seen = []
+    for entry in (*search, *system_dirs):
+        s = str(entry)
+        if s and s not in seen:
+            seen.append(s)
+    env["PATH"] = os.pathsep.join(seen)
     needs_git = not ((tools["Nxrt"] / ".ouroboros-pinned-commit.json").is_file() and
                      (tools["Lifter"] / ".ouroboros-pinned-commit.json").is_file())
     required_cli = ("cmake", "ninja", "git") if needs_git else ("cmake", "ninja")
@@ -258,31 +298,66 @@ def verify_toolchain(descriptor):
         if actual != expected:
             raise ValueError(f"Toolchain validation: {component} requires revision {expected}.")
     env = native_environment(tools)
-    for name in ("rc.exe", "mt.exe"):
+
+    def _run_probe(label, exe_path, probe_args, allow_rc=(0,), expect_text=True, expect_tokens=None):
+        try:
+            res = subprocess.run([str(exe_path), *probe_args], env=env, capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Toolchain validation: {label} could not execute: {exc}") from exc
+        combined = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+        if res.returncode < -1 or res.returncode >= 0xC0000000:
+            raise ValueError(f"Toolchain validation: {label} crashed (exit {res.returncode}). {combined}")
+        if allow_rc is not None and res.returncode not in allow_rc:
+            raise ValueError(
+                f"Toolchain validation: {label} could not run (exit {res.returncode}). {combined}"
+            )
+        if expect_text and not combined:
+            raise ValueError(f"Toolchain validation: {label} produced no output.")
+        if expect_tokens and not any(tok.lower() in combined.lower() for tok in expect_tokens):
+            raise ValueError(f"Toolchain validation: {label} returned unexpected output: {combined}")
+        return combined
+
+    for name, tokens in (("rc.exe", ("resource compiler", "microsoft", "usage")),
+                         ("mt.exe", ("manifest tool", "microsoft", "usage"))):
         if "SdkBin" in tools:
-            found = (tools["SdkBin"] / name).is_file()
+            found = tools["SdkBin"] / name
+            if not found.is_file():
+                raise ValueError(f"Toolchain validation: Windows SDK is missing {name}.")
         else:
-            found = shutil.which(name, path=env["PATH"])
-        if not found:
-            raise ValueError(f"Toolchain validation: Windows SDK is missing {name}.")
+            resolved = shutil.which(name, path=env["PATH"])
+            if not resolved:
+                raise ValueError(f"Toolchain validation: Windows SDK is missing {name}.")
+            found = Path(resolved)
+        _run_probe(f"Windows SDK {name}", found, ["/?"], allow_rc=None, expect_tokens=tokens)
+
+    if "VcBin" in tools:
+        link_exe = tools["VcBin"] / "link.exe"
+        if not link_exe.is_file():
+            raise ValueError("Toolchain validation: MSVC CRT toolchain is missing link.exe.")
+        _run_probe("MSVC link.exe", link_exe, ["/?"], allow_rc=None, expect_tokens=("linker", "microsoft", "usage"))
+
+    llvm_bin = tools["ClangCl"].parent
+    for key, fname, probe_args, ok_rc, tokens in (
+        ("LldLink", "lld-link.exe", ["--version"], (0,), ("lld",)),
+        ("LlvmLib", "llvm-lib.exe", ["/?"], None, ("llvm", "lib", "usage")),
+    ):
+        cand = tools.get(key) or (llvm_bin / fname)
+        if not Path(cand).is_file():
+            raise ValueError(f"Toolchain validation: missing portable LLVM tool {fname} ({cand}).")
+        _run_probe(fname, cand, probe_args, allow_rc=ok_rc, expect_tokens=tokens)
+
     for component in ("ClangCl", "CMake", "Ninja", "Nasm", "Validator", "Glslang", "Translator"):
         if component not in tools:
             continue
-        translator = component == "Translator"
-        command = [tools[component], "--help" if translator else "--version"]
-        try:
-            result = subprocess.run(command, env=env, capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace", timeout=15)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ValueError(f"Toolchain validation: {component} could not execute: {exc}") from exc
-        combined = (result.stdout or "") + (result.stderr or "")
-        if translator:
-            ok = result.returncode in (0, 2) and "usage: spirv_harness" in combined
+        if component == "Translator":
+            combined = _run_probe(component, tools[component], ["--help"], allow_rc=(0, 2))
+            if "usage: spirv_harness" not in combined:
+                raise ValueError(f"Toolchain validation: Translator returned unexpected help output: {combined}")
+        elif component == "Nasm":
+            _run_probe(component, tools[component], ["-v"], allow_rc=(0,))
         else:
-            ok = result.returncode == 0 and bool(combined.strip())
-        if not ok:
-            detail = ((result.stderr or "") or (result.stdout or "")).strip()
-            raise ValueError(f"Toolchain validation: {component} could not run (exit {result.returncode}). {detail}")
+            _run_probe(component, tools[component], ["--version"], allow_rc=(0,))
     verify_python_toolchain(tools)
     return tools
 
@@ -352,7 +427,8 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     generate_manifest(Path(exe_fs), backend.MODULES, manifest)
     env = native_environment(tools, temp_dir=dest / ".tmp")
     jobs = safe_compile_jobs()
-    print(f"Parallel compilation limit: {jobs} job(s) (memory-safe).", flush=True)
+    native_jobs = safe_native_jobs()
+    print(f"Parallel compilation limits: {jobs} CPU-shard job(s), {native_jobs} runtime job(s).", flush=True)
 
     checkpoints = dest / "checkpoints.json"
     records = json.loads(checkpoints.read_text(encoding="utf-8")) if checkpoints.is_file() else {}
@@ -364,7 +440,30 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                 objects = sorted((cpu / "objects").glob("*/*.cpp.obj"))
                 if len(objects) != 153:
                     return {}
+                sys.path.insert(0, str(source_root / "scripts"))
+                from build_lifted_r3 import receipt_path_for, validate_coff_x64
+                manifest_path = cpu / "objects/build_manifest.json"
+                try:
+                    bm = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    return {}
+                if bm.get("verified_objects") != 153 or bm.get("failed_shards") != 0:
+                    return {}
+                receipts = []
+                for obj_path in objects:
+                    ok_coff, _ = validate_coff_x64(obj_path)
+                    rpath = receipt_path_for(obj_path)
+                    if not ok_coff or not rpath.is_file():
+                        return {}
+                    try:
+                        rec = json.loads(rpath.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        return {}
+                    if rec.get("exit_code") != 0 or rec.get("output_sha256") != digest(obj_path):
+                        return {}
+                    receipts.append(rpath)
                 files.extend(objects)
+                files.extend(receipts)
             if not all(path.is_file() for path in files):
                 return {}
             return {str(path.relative_to(dest)): digest(path) for path in files}
@@ -405,7 +504,8 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     native_args = [tools["PowerShell"],"-NoProfile","-ExecutionPolicy","Bypass","-File",
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
                    "-GraphicsSources",tools["Graphics"],"-Validator",tools["Validator"],"-ClangCl",tools["ClangCl"],
-                   "-ExeFs",exe_fs,"-CpuOutput",cpu,"-Output",linked,"-Python",sys.executable]
+                   "-ExeFs",exe_fs,"-CpuOutput",cpu,"-Output",linked,"-Python",sys.executable,
+                   "-ParallelJobs",str(native_jobs)]
     if "Nasm" in tools:
         native_args.extend(["-Nasm", tools["Nasm"]])
     if "Glslang" in tools:
@@ -441,6 +541,11 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                        source_root/"tools/shader_parity.py", source_root/"tools/extract_xc3_shader_containers.py",
                        source_root/"tools/translate_r4_incremental.py"])
     print("[STAGE 6/6] Verify Installation", flush=True)
+    cpu_manifest = json.loads((cpu / "objects/build_manifest.json").read_text(encoding="utf-8"))
+    if cpu_manifest.get("verified_objects") != 153 or cpu_manifest.get("failed_shards") != 0:
+        raise ValueError("Installation aborted: CPU objects have not passed full build_manifest verification.")
+    if not compiled.is_file() or not encoder.is_file() or not (audit / "boot.log").is_file():
+        raise ValueError("Installation aborted: native executable or audit artifacts are incomplete.")
     corpus=json.loads((shaders/"SHADER_BUILD.json").read_text(encoding="utf-8"))
     from shader_parity import EXCLUSIONS_SHA256, REFERENCE_SHA256, reference, required_reference
     from stage_r4_candidate import packed_index

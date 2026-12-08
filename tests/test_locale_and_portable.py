@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "launcher"))
@@ -333,6 +334,92 @@ Write-Output 'PARTIAL_LAYOUT_REJECTED_OK'
             r = subprocess.run([sys.executable, "-I", "-B", str(ROOT / rel), "--help"],
                                capture_output=True, text=True, timeout=15)
             self.assertEqual(r.returncode, 0, msg=f"{rel} failed under -I -B:\n{r.stderr}")
+
+    def test_16_cmake_relocation_guard_resets_only_mismatched_cache(self):
+        ps_script = str(ROOT / "launcher/build_native.ps1")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_old = root / "old_launcher/runtime/windows_native"
+            src_new = root / "new_launcher/runtime/windows_native"
+            src_old.mkdir(parents=True)
+            src_new.mkdir(parents=True)
+            b_same = root / "build_same"
+            b_moved = root / "build_moved"
+            for b, cached_src in ((b_same, src_new), (b_moved, src_old)):
+                (b / "CMakeFiles").mkdir(parents=True)
+                (b / "CMakeFiles/rules.ninja").write_text("rules", encoding="utf-8")
+                (b / "nxrt.lib").write_text("lib", encoding="utf-8")
+                (b / "CMakeCache.txt").write_text(
+                    f"CMAKE_HOME_DIRECTORY:INTERNAL={cached_src.as_posix()}\n",
+                    encoding="utf-8",
+                )
+            cmd = f"""
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('{ps_script.replace("'", "''")}', [ref]$tokens, [ref]$errs)
+if ($errs.Count -gt 0) {{ throw "PS parse errors: $($errs | Out-String)" }}
+foreach ($fn in $ast.EndBlock.Statements | Where-Object {{ $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Clear-StaleCMakeCacheIfRelocated' }}) {{
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+}}
+Clear-StaleCMakeCacheIfRelocated -BuildDir '{str(b_same).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}'
+Clear-StaleCMakeCacheIfRelocated -BuildDir '{str(b_moved).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}'
+"""
+            r = subprocess.run([self._ps_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+                               capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, msg=r.stdout + r.stderr)
+            self.assertTrue((b_same / "CMakeCache.txt").is_file())
+            self.assertTrue((b_same / "CMakeFiles/rules.ninja").is_file())
+            self.assertFalse((b_moved / "CMakeCache.txt").exists())
+            self.assertFalse((b_moved / "CMakeFiles").exists())
+            self.assertTrue((b_moved / "nxrt.lib").is_file())
+
+    def test_17_shader_batch_totals_and_parallel_job_bounds(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import translate_r4_incremental as tri
+
+        orig = os.environ.get("OUROBOROS_SHADER_JOBS")
+        try:
+            os.environ.pop("OUROBOROS_SHADER_JOBS", None)
+            self.assertGreaterEqual(tri.safe_shader_jobs(), 2)
+            self.assertLessEqual(tri.safe_shader_jobs(), 8)
+            os.environ["OUROBOROS_SHADER_JOBS"] = "4"
+            self.assertEqual(tri.safe_shader_jobs(), 4)
+        finally:
+            if orig is None:
+                os.environ.pop("OUROBOROS_SHADER_JOBS", None)
+            else:
+                os.environ["OUROBOROS_SHADER_JOBS"] = orig
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            rows = {}
+            cols = ["code_sha1_16", "code_file", "ctrl_file"]
+            for i in range(3):
+                code = f"shader-code-{i}".encode()
+                import hashlib
+                key = hashlib.sha1(code).hexdigest()[:16]
+                (src / f"code_{key}.bin").write_bytes(code)
+                (src / f"ctrl_{key}.bin").write_bytes(b"ctrl")
+                rows[key] = {"code_sha1_16": key, "code_file": f"code_{key}.bin", "ctrl_file": f"ctrl_{key}.bin"}
+            total, it = tri._plan_with_total(src, rows, cols, {"t": "1"}, (Path(td) / "out",))
+            items = list(it)
+            self.assertEqual(total, 1)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(len(items[0][0]), 3)
+
+    def test_18_clean_install_parallel_jobs_bounds(self):
+        with unittest.mock.patch.object(clean_install, "host_memory_gib", return_value=(8.0, 6.0)):
+            self.assertEqual(clean_install.safe_compile_jobs(), 1)
+            self.assertEqual(clean_install.safe_native_jobs(), 2)
+        with unittest.mock.patch.object(clean_install, "host_memory_gib", return_value=(15.9, 8.0)):
+            self.assertEqual(clean_install.safe_compile_jobs(), 2)
+            self.assertGreaterEqual(clean_install.safe_native_jobs(), 4)
+            self.assertLessEqual(clean_install.safe_native_jobs(), 6)
+        with unittest.mock.patch.object(clean_install, "host_memory_gib", return_value=(15.9, 1.5)):
+            self.assertEqual(clean_install.safe_compile_jobs(), 1)
+        with unittest.mock.patch.object(clean_install, "host_memory_gib", return_value=(32.0, 24.0)):
+            self.assertGreaterEqual(clean_install.safe_compile_jobs(), 2)
+            self.assertLessEqual(clean_install.safe_compile_jobs(), 4)
 
 
 if __name__ == "__main__":

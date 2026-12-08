@@ -22,13 +22,25 @@ def build(exefs,backend,out,clang,workers,manifest=None):
     source.update(nxrecomp_commit=LIFTER,generator_sha256=hash_file(Path(__file__)))
     out.mkdir(parents=True,exist_ok=True)
     marker=out/"profile.json"
-    if marker.is_file() and json.loads(marker.read_text(encoding="utf-8"))!=source:
-        raise ValueError("Build output was initialized with different tool or source identities.")
-    marker.write_text(json.dumps(source,indent=2)+"\n",encoding="utf-8")
+    if marker.is_file():
+        try:
+            previous=json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError,ValueError):
+            previous=None
+        if previous!=source:
+            same_modules=(isinstance(previous,dict) and previous.get("modules")==source.get("modules")
+                          and previous.get("nxrecomp_commit")==LIFTER)
+            reason=("launcher generator updated; preserving compatible lifted sources and verified objects."
+                    if same_modules else
+                    "game module or lifter identity changed; invalidating affected lifted artifacts cleanly.")
+            print(f"[build-inputs] Updating profile.json: {reason}",flush=True)
     generated=out/"generated"
     generated.mkdir(exist_ok=True)
     for entry in source["modules"]:
         generate(generated,entry,exefs,backend,workers)
+    tmp_marker=out/".profile.json.tmp"
+    tmp_marker.write_text(json.dumps(source,indent=2)+"\n",encoding="utf-8")
+    tmp_marker.replace(marker)
     table=out/"module_table.inc"
     table.write_text("".join(
         f'MODULE({module["name"]}, {module["index"]}, 0x{module["base"]:x}ULL, "{module["sha256"]}")\n'
@@ -37,7 +49,14 @@ def build(exefs,backend,out,clang,workers,manifest=None):
         subprocess.run([sys.executable,"-B",str(REPO/"scripts/build_lifted_r3.py"),
                         "--clang-cl",str(clang),"--recomp-include",str(backend/"include"),
                         "--lift-root",str(generated),"--out",str(out/"objects"),
-                        "--jobs",str(workers),"--all","--opt","/O1","--march","x86-64-v3"],check=True)
+                        "--jobs",str(workers),"--all","--opt","/O1","--march","x86-64-v3",
+                        "--lifter-revision",LIFTER],check=True)
+        manifest_path=out/"objects/build_manifest.json"
+        if not manifest_path.is_file():
+            raise ValueError("CPU object builder did not publish build_manifest.json.")
+        build_meta=json.loads(manifest_path.read_text(encoding="utf-8"))
+        if build_meta.get("verified_objects")!=153 or build_meta.get("failed_shards")!=0:
+            raise ValueError("CPU object build_manifest.json does not report 153 verified objects.")
     print(json.dumps({"modules":len(source["modules"]),"compile_requested":bool(clang),
                       "module_table":str(table),"status":"native_build_inputs_only"}),flush=True)
 
@@ -48,7 +67,7 @@ def main():
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--clang-cl",type=Path)
     parser.add_argument("--manifest",type=Path)
-    parser.add_argument("--jobs",type=int,choices=[1,2],default=2)
+    parser.add_argument("--jobs",type=int,choices=range(1,9),default=2)
     args=parser.parse_args()
     build(args.exefs,args.backend,args.out,args.clang_cl,args.jobs,args.manifest)
 

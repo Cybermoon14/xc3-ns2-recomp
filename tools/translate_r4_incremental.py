@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -23,6 +25,15 @@ from stage_r4_candidate import read_rows, sha256, VALID_STATUS
 
 KEY = re.compile(r"[a-f0-9]{16}\Z")
 BATCH_SIZE = 256
+
+
+def safe_shader_jobs():
+    """Return bounded worker count for lightweight shader translation and spirv-val."""
+    override = os.environ.get("OUROBOROS_SHADER_JOBS", "").strip()
+    if override.isdigit() and int(override) >= 1:
+        return min(16, int(override))
+    cpus = os.cpu_count() or 4
+    return min(8, max(2, cpus // 2 if cpus >= 8 else cpus))
 
 
 def tool_digest(exe):
@@ -109,8 +120,9 @@ def batch(source, out, items, columns, identity, translator, validator, reuse):
                 for field in ("code_file", "ctrl_file"):
                     name = row[field]
                     shutil.copyfile(source / name, inputs / name)
+        jobs = safe_shader_jobs()
         command = [str(translator), "--batch", str(inputs), "--out", str(results),
-                   "--jobs", "2", "--target-env", "vulkan1.3", "--spirv-val", str(validator)]
+                   "--jobs", str(jobs), "--target-env", "vulkan1.3", "--spirv-val", str(validator)]
         with (results / "translation.log").open("wb") as log:
             process = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
         if process.returncode:
@@ -120,22 +132,31 @@ def batch(source, out, items, columns, identity, translator, validator, reuse):
         if rows.keys() != keys:
             raise ValueError("translator results differ from requested batch")
         fields = header.split("\t")
-        modules = {}
+        to_validate = []
         for key, line in rows.items():
             metadata = dict(zip(fields, line.split("\t")))
             if metadata["status"] not in VALID_STATUS:
                 continue
-            shader = results / f"{key}.spv"
+            to_validate.append((key, results / f"{key}.spv"))
+
+        def validate_module(item):
+            key, shader = item
             subprocess.run([str(validator), "--target-env", "vulkan1.3", str(shader)], check=True)
-            modules[key] = sha256(shader)
+            return key, sha256(shader)
+
+        modules = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            for key, digest in pool.map(validate_module, to_validate):
+                modules[key] = digest
         receipt = {"results": sha256(results / "results.tsv"), "modules": modules}
         (results / "complete.json").write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
         publish_batch(results, dest)
     return (*verify_batch(dest, keys), dest)
 
 
-def planned_batches(source, rows, columns, tools, roots):
+def _plan_with_total(source, rows, columns, tools, roots):
     remaining = dict(rows)
+    cached = []
     for root in roots:
         for path in sorted((root / "batches").glob("*/complete.json")):
             _, existing = read_rows(path.parent)
@@ -143,13 +164,24 @@ def planned_batches(source, rows, columns, tools, roots):
                 items = [(key, remaining[key]) for key in sorted(existing)]
                 identity = cache_id(items, columns, source, tools)
                 if identity == path.parent.name:
-                    yield items, identity
+                    cached.append((items, identity))
                     for key in existing:
                         del remaining[key]
-    ordered = sorted(remaining.items())
-    for offset in range(0, len(ordered), BATCH_SIZE):
-        items = ordered[offset:offset + BATCH_SIZE]
-        yield items, cache_id(items, columns, source, tools)
+    total_batches = len(cached) + math.ceil(len(remaining) / BATCH_SIZE)
+
+    def iterate():
+        yield from cached
+        ordered = sorted(remaining.items())
+        for offset in range(0, len(ordered), BATCH_SIZE):
+            items = ordered[offset:offset + BATCH_SIZE]
+            yield items, cache_id(items, columns, source, tools)
+
+    return total_batches, iterate()
+
+
+def planned_batches(source, rows, columns, tools, roots):
+    _, iterator = _plan_with_total(source, rows, columns, tools, roots)
+    return iterator
 
 
 def retain_batch(out, cache, identity, modules):
@@ -182,10 +214,11 @@ def translate(source, out, translator, validator, required=None, reuse=None, che
     collected = {}
     expected_header = None
     roots = (out,) if reuse is None else (out, reuse)
-    for index, (items, identity) in enumerate(planned_batches(source, rows, columns, tools, roots), 1):
+    total_batches, batches = _plan_with_total(source, rows, columns, tools, roots)
+    for index, (items, identity) in enumerate(batches, 1):
         check()
         header, ledger, modules, cache = batch(source, out, items, columns, identity, translator, validator, reuse)
-        print(f"Batch {index}: {identity} {len(ledger)} inputs, {len(modules)} validated", flush=True)
+        print(f"Batch {index}/{total_batches}: {identity} {len(ledger)} inputs, {len(modules)} validated", flush=True)
         if expected_header is not None and expected_header != header:
             raise ValueError("translator batches use different result schemas")
         expected_header = header

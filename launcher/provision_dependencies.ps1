@@ -153,6 +153,63 @@ function Test-RequiredFiles([string]$Root, [string[]]$Names) {
     return $true
 }
 
+function Test-RunnableTool([string]$Path, [string[]]$ProbeArgs, [int[]]$AllowRc = @(0), [string]$ExpectPattern = "") {
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $prevPref = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $out = @(& $Path @ProbeArgs 2>&1)
+        $rc = $LASTEXITCODE
+        $txt = ($out | Out-String).Trim()
+        if ([int64]$rc -lt -1 -or [int64]$rc -ge 0x80000000L) { return $false }
+        if ($AllowRc -and $AllowRc.Count -gt 0 -and ($rc -notin $AllowRc)) { return $false }
+        if ($ExpectPattern -and $txt -notmatch $ExpectPattern) { return $false }
+        return [bool]$txt
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
+function Test-PinnedRepoCheckout([string]$Dir, [string]$ExpectedCommit, [ref]$RejectReason) {
+    if (!$Dir -or !(Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+    $stampPath = Join-Path $Dir ".ouroboros-pinned-commit.json"
+    if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
+        try {
+            $meta = Get-Content -LiteralPath $stampPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($meta.commit -ne $ExpectedCommit) {
+                $RejectReason.Value = "pinned commit $($meta.commit) != expected $ExpectedCommit"
+                return $false
+            }
+            foreach ($prop in $meta.files.PSObject.Properties) {
+                $f = Join-Path $Dir $prop.Name
+                if (!(Test-Path -LiteralPath $f -PathType Leaf)) {
+                    $RejectReason.Value = "missing pinned file $($prop.Name)"
+                    return $false
+                }
+                if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() -ne $prop.Value.ToLowerInvariant()) {
+                    $RejectReason.Value = "modified or corrupt pinned file $($prop.Name)"
+                    return $false
+                }
+            }
+            return $true
+        } catch {
+            $RejectReason.Value = "unreadable pinned commit manifest: $($_.Exception.Message)"
+            return $false
+        }
+    }
+    $gitExe = Find-Exe @("git.exe", "C:\Program Files\Git\cmd\git.exe")
+    if ($gitExe -and (Test-Path -LiteralPath (Join-Path $Dir ".git"))) {
+        $rev = (& $gitExe -C $Dir rev-parse HEAD 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $rev -eq $ExpectedCommit) { return $true }
+        $RejectReason.Value = "git commit '$rev' != expected '$ExpectedCommit'"
+        return $false
+    }
+    $RejectReason.Value = "missing .ouroboros-pinned-commit.json and .git metadata"
+    return $false
+}
+
 function Test-SdkLayout([string]$Include, [string]$Library, [string]$Bin) {
     return ((Test-RequiredFiles $Include @("um/Windows.h", "shared/winapifamily.h", "ucrt/corecrt.h")) -and
         (Test-RequiredFiles $Library @("um/x64/kernel32.lib", "ucrt/x64/ucrt.lib")) -and
@@ -164,7 +221,7 @@ function Test-MsvcLayout([string]$Root) {
         "lib/x64/libcmt.lib", "lib/x64/msvcprt.lib", "bin/Hostx64/x64/link.exe"))
 }
 
-function Find-MsvcRoot([string]$Root) {
+function Find-MsvcRoot([string]$Root, [System.Collections.Generic.List[string]]$Rejections = $null) {
     # 1. Existing Visual Studio Build Tools on host
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
     if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
@@ -175,8 +232,14 @@ function Find-MsvcRoot([string]$Root) {
                 $vcRaw = Get-Content -LiteralPath $versionFile -Raw
                 $vcVer = if ($null -eq $vcRaw) { "" } else { ($vcRaw | Out-String).Trim() }
                 $candidateMsvc = if ($vcVer) { Join-Path $vsInstall "VC/Tools/MSVC/$vcVer" } else { $null }
-                if ($candidateMsvc -and (Test-MsvcLayout $candidateMsvc)) {
-                    return (Resolve-Path -LiteralPath $candidateMsvc).Path
+                if ($candidateMsvc) {
+                    if (!(Test-MsvcLayout $candidateMsvc)) {
+                        if ($null -ne $Rejections) { $Rejections.Add("host MSVC at '$candidateMsvc' failed layout check") }
+                    } elseif (!(Test-RunnableTool (Join-Path $candidateMsvc "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage")) {
+                        if ($null -ne $Rejections) { $Rejections.Add("host MSVC linker failed execution check at '$candidateMsvc'") }
+                    } else {
+                        return (Resolve-Path -LiteralPath $candidateMsvc).Path
+                    }
                 }
             }
         }
@@ -185,10 +248,17 @@ function Find-MsvcRoot([string]$Root) {
     if ($Root) {
         $vcBase = Join-Path $Root "msvc/Contents/VC/Tools/MSVC"
         if (Test-Path -LiteralPath $vcBase -PathType Container) {
-            $dir = Get-ChildItem -LiteralPath $vcBase -Directory | Sort-Object Name -Descending | Where-Object {
-                Test-MsvcLayout $_.FullName
-            } | Select-Object -First 1
-            if ($dir) { return $dir.FullName }
+            foreach ($dir in (Get-ChildItem -LiteralPath $vcBase -Directory | Sort-Object Name -Descending)) {
+                if (!(Test-MsvcLayout $dir.FullName)) {
+                    if ($null -ne $Rejections) { $Rejections.Add("cached MSVC at '$($dir.FullName)' failed layout check") }
+                    continue
+                }
+                if (!(Test-RunnableTool (Join-Path $dir.FullName "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage")) {
+                    if ($null -ne $Rejections) { $Rejections.Add("cached MSVC linker failed execution check at '$($dir.FullName)'") }
+                    continue
+                }
+                return $dir.FullName
+            }
         }
     }
     return $null
@@ -196,10 +266,11 @@ function Find-MsvcRoot([string]$Root) {
 
 function Detect-HostTools([string]$Root) {
     $hasBundled = Test-Path -LiteralPath $BundledRoot -PathType Container
+    $rejections = [System.Collections.Generic.List[string]]::new()
 
-    $msvcRoot = Find-MsvcRoot -Root $Root
+    $msvcRoot = Find-MsvcRoot -Root $Root -Rejections $rejections
 
-    # Prefer bundled portable LLVM clang-cl, then Visual Studio LLVM, then host LLVM
+    # Prefer bundled portable LLVM clang-cl (and sibling lld-link / llvm-lib), validating execution
     $clangCandidates = @()
     if ($hasBundled) { $clangCandidates += (Join-Path $BundledRoot "llvm/bin/clang-cl.exe") }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
@@ -208,9 +279,30 @@ function Detect-HostTools([string]$Root) {
         if ($vsInstall) { $clangCandidates += (Join-Path $vsInstall "VC/Tools/Llvm/x64/bin/clang-cl.exe") }
     }
     $clangCandidates += @("clang-cl.exe", "C:\Program Files\LLVM\bin\clang-cl.exe")
-    $clangCl = Find-Exe $clangCandidates
+    $clangCl = $null; $lldLink = $null; $llvmLib = $null
+    foreach ($cand in $clangCandidates) {
+        $resolvedCc = Find-Exe @($cand)
+        if (!$resolvedCc) { continue }
+        $ccDir = Split-Path -Parent $resolvedCc
+        $candLld = Join-Path $ccDir "lld-link.exe"
+        $candLib = Join-Path $ccDir "llvm-lib.exe"
+        if (!(Test-RunnableTool $resolvedCc @("--version") @(0))) {
+            $rejections.Add("clang-cl at '$resolvedCc' failed --version check")
+            continue
+        }
+        if (!(Test-RunnableTool $candLld @("--version") @(0))) {
+            $rejections.Add("lld-link missing or nonfunctional next to '$resolvedCc'")
+            continue
+        }
+        if (!(Test-RunnableTool $candLib @("/?") @() "LLVM Lib|Lib|usage")) {
+            $rejections.Add("llvm-lib missing or nonfunctional next to '$resolvedCc'")
+            continue
+        }
+        $clangCl = $resolvedCc; $lldLink = $candLld; $llvmLib = $candLib
+        break
+    }
 
-    # Windows SDK: host Windows Kits -> provisioned DepsRoot/winsdk
+    # Windows SDK: host Windows Kits (>= 10.0.19041.0, functional rc.exe/mt.exe) -> provisioned DepsRoot/winsdk
     $sdkRoot = $null; $sdkVer = $null; $sdkInclude = $null; $sdkLibrary = $null; $sdkBin = $null
     foreach ($regPath in @(
         "HKLM:/SOFTWARE/Microsoft/Windows Kits/Installed Roots",
@@ -227,17 +319,20 @@ function Detect-HostTools([string]$Root) {
         if (Test-Path -LiteralPath $fallbackKit -PathType Container) { $sdkRoot = $fallbackKit }
     }
     if ($sdkRoot -and (Test-Path -LiteralPath (Join-Path $sdkRoot "Include") -PathType Container)) {
-        $sdkVer = Get-ChildItem -LiteralPath (Join-Path $sdkRoot "Include") -Directory |
-            Where-Object { $_.Name -match "^10\.0\.\d+\.\d+$" } |
-            Sort-Object { [version]$_.Name } -Descending |
-            Where-Object {
-                Test-SdkLayout (Join-Path $sdkRoot "Include/$($_.Name)") (Join-Path $sdkRoot "Lib/$($_.Name)") (Join-Path $sdkRoot "bin/$($_.Name)/x64")
-            } |
-            Select-Object -First 1 -ExpandProperty Name
-        if ($sdkVer) {
-            $sdkInclude = Join-Path $sdkRoot "Include/$sdkVer"
-            $sdkLibrary = Join-Path $sdkRoot "Lib/$sdkVer"
-            $sdkBin = Join-Path $sdkRoot "bin/$sdkVer/x64"
+        foreach ($candVer in (Get-ChildItem -LiteralPath (Join-Path $sdkRoot "Include") -Directory |
+            Where-Object { $_.Name -match "^10\.0\.\d+\.\d+$" -and ([version]$_.Name) -ge ([version]"10.0.19041.0") } |
+            Sort-Object { [version]$_.Name } -Descending)) {
+            $cInc = Join-Path $sdkRoot "Include/$($candVer.Name)"
+            $cLib = Join-Path $sdkRoot "Lib/$($candVer.Name)"
+            $cBin = Join-Path $sdkRoot "bin/$($candVer.Name)/x64"
+            if (!(Test-SdkLayout $cInc $cLib $cBin)) { continue }
+            if (!(Test-RunnableTool (Join-Path $cBin "rc.exe") @("/?") @() "Resource Compiler|Microsoft|usage") -or
+                !(Test-RunnableTool (Join-Path $cBin "mt.exe") @("/?") @() "Manifest Tool|Microsoft|usage")) {
+                $rejections.Add("host Windows SDK $($candVer.Name) rc.exe/mt.exe failed execution check")
+                continue
+            }
+            $sdkVer = $candVer.Name; $sdkInclude = $cInc; $sdkLibrary = $cLib; $sdkBin = $cBin
+            break
         }
     }
     if (!$sdkInclude -and $Root) {
@@ -245,14 +340,21 @@ function Detect-HostTools([string]$Root) {
         $nuLib = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp.x64/c"
         $nuBin = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp/c/bin/$WinSdkDirVer/x64"
         if (Test-SdkLayout $nuInc $nuLib $nuBin) {
-            $sdkInclude = (Resolve-Path -LiteralPath $nuInc).Path
-            $sdkLibrary = (Resolve-Path -LiteralPath $nuLib).Path
-            $sdkBin = (Resolve-Path -LiteralPath $nuBin).Path
-            $sdkVer = "$WinSdkDirVer (provisioned)"
+            if ((Test-RunnableTool (Join-Path $nuBin "rc.exe") @("/?") @() "Resource Compiler|Microsoft|usage") -and
+                (Test-RunnableTool (Join-Path $nuBin "mt.exe") @("/?") @() "Manifest Tool|Microsoft|usage")) {
+                $sdkInclude = (Resolve-Path -LiteralPath $nuInc).Path
+                $sdkLibrary = (Resolve-Path -LiteralPath $nuLib).Path
+                $sdkBin = (Resolve-Path -LiteralPath $nuBin).Path
+                $sdkVer = "$WinSdkDirVer (provisioned)"
+            } else {
+                $rejections.Add("cached DepsRoot winsdk rc.exe/mt.exe failed execution check")
+            }
+        } elseif (Test-Path -LiteralPath (Join-Path $Root "winsdk") -PathType Container) {
+            $rejections.Add("cached DepsRoot winsdk layout is incomplete ($WinSdkDirVer)")
         }
     }
 
-    # Portable-first tool discovery (prefer bundled toolchain/ before host PATH)
+    # Portable-first tool discovery with functionality checks
     $pythonCandidates = @()
     if ($hasBundled) { $pythonCandidates += (Join-Path $BundledRoot "python/python.exe") }
     $pythonCandidates += @(
@@ -261,11 +363,18 @@ function Detect-HostTools([string]$Root) {
         (Join-Path $env:LOCALAPPDATA "Programs/Python/Python312/python.exe"),
         (Join-Path $env:LOCALAPPDATA "Programs/Python/Python313/python.exe")
     )
-    $pythonExe = Find-Exe $pythonCandidates
+    $pythonExe = $null
+    foreach ($cand in $pythonCandidates) {
+        $rp = Find-Exe @($cand)
+        if ($rp -and (Test-RunnableTool $rp @("--version") @(0))) { $pythonExe = $rp; break }
+    }
 
     $cmakeExe = Find-Exe @($(if ($hasBundled) { Join-Path $BundledRoot "cmake/bin/cmake.exe" }), "cmake.exe", "C:\Program Files\CMake\bin\cmake.exe")
+    if ($cmakeExe -and !(Test-RunnableTool $cmakeExe @("--version") @(0))) { $rejections.Add("cmake failed --version check at '$cmakeExe'"); $cmakeExe = $null }
     $ninjaExe = Find-Exe @($(if ($hasBundled) { Join-Path $BundledRoot "ninja/ninja.exe" }), "ninja.exe")
+    if ($ninjaExe -and !(Test-RunnableTool $ninjaExe @("--version") @(0))) { $rejections.Add("ninja failed --version check at '$ninjaExe'"); $ninjaExe = $null }
     $nasmExe  = Find-Exe @($(if ($hasBundled) { Join-Path $BundledRoot "nasm/nasm.exe" }), "nasm.exe", "C:\Program Files\NASM\nasm.exe")
+    if ($nasmExe -and !(Test-RunnableTool $nasmExe @("-v") @(0))) { $rejections.Add("nasm failed -v check at '$nasmExe'"); $nasmExe = $null }
     $gitExe   = Find-Exe @("git.exe", "C:\Program Files\Git\cmd\git.exe")
 
     # PowerShell: prefer pwsh.exe if present, fallback seamlessly to built-in Windows PowerShell 5.1
@@ -276,43 +385,113 @@ function Detect-HostTools([string]$Root) {
         (Join-Path $env:SystemRoot "System32/WindowsPowerShell/v1.0/powershell.exe")
     )
 
-    $spirvCandidates = @()
-    if ($Root) { $spirvCandidates += (Join-Path $Root "spirv-tools/ucrt64/bin/spirv-val.exe") }
-    if ($hasBundled) { $spirvCandidates += (Join-Path $BundledRoot "spirv-tools/bin/spirv-val.exe") }
-    if ($env:VULKAN_SDK) { $spirvCandidates += (Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe") }
-    $spirvCandidates += "spirv-val.exe"
-    $spirvExe = Find-Exe $spirvCandidates
+    # Prefer verified bundled tools before falling back to DepsRoot caches or host PATH
+    $spirvExe = $null
+    foreach ($cand in @(
+        $(if ($hasBundled) { Join-Path $BundledRoot "spirv-tools/bin/spirv-val.exe" }),
+        $(if ($Root) { Join-Path $Root "spirv-tools/ucrt64/bin/spirv-val.exe" }),
+        $(if ($env:VULKAN_SDK) { Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe" }),
+        "spirv-val.exe"
+    )) {
+        $rp = Find-Exe @($cand)
+        if (!$rp) { continue }
+        if (Test-RunnableTool $rp @("--version") @(0)) { $spirvExe = $rp; break }
+        $rejections.Add("spirv-val at '$rp' failed --version check")
+    }
 
-    $glslangCandidates = @()
-    if ($hasBundled) { $glslangCandidates += (Join-Path $BundledRoot "spirv-tools/bin/glslangValidator.exe") }
-    if ($Root) { $glslangCandidates += (Join-Path $Root "spirv-tools/bin/glslangValidator.exe") }
-    if ($env:VULKAN_SDK) { $glslangCandidates += (Join-Path $env:VULKAN_SDK "Bin/glslangValidator.exe") }
-    $glslangCandidates += "glslangValidator.exe"
-    $glslangExe = Find-Exe $glslangCandidates
+    $glslangExe = $null
+    foreach ($cand in @(
+        $(if ($hasBundled) { Join-Path $BundledRoot "spirv-tools/bin/glslangValidator.exe" }),
+        $(if ($Root) { Join-Path $Root "spirv-tools/bin/glslangValidator.exe" }),
+        $(if ($env:VULKAN_SDK) { Join-Path $env:VULKAN_SDK "Bin/glslangValidator.exe" }),
+        "glslangValidator.exe"
+    )) {
+        $rp = Find-Exe @($cand)
+        if (!$rp) { continue }
+        if (Test-RunnableTool $rp @("--version") @(0)) { $glslangExe = $rp; break }
+        $rejections.Add("glslangValidator at '$rp' failed --version check")
+    }
 
-    # Check existing DepsRoot components FIRST (preserves M:\Nova pasta\_toolchain!), then bundled portable toolchain/
-    $existingNxrt   = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nxrt/third_party/fefw-recomp/runtime/CMakeLists.txt") -PathType Leaf))
-    $bundledNxrt    = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt/.ouroboros-pinned-commit.json") -PathType Leaf))
-    $nxrtPath       = if ($existingNxrt) { (Resolve-Path -LiteralPath (Join-Path $Root "nxrt")).Path } elseif ($bundledNxrt) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt")).Path } else { $null }
+    # Prefer verified bundled pinned checkouts first, then validate DepsRoot checkouts if needed
+    $nxrtPath = $null
+    $nxrtWhy = ""
+    if ($hasBundled -and (Test-PinnedRepoCheckout (Join-Path $BundledRoot "recomp/nxrt") $PinnedNxrtCommit ([ref]$nxrtWhy)) -and
+        (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt/third_party/fefw-recomp/runtime/CMakeLists.txt") -PathType Leaf)) {
+        $nxrtPath = (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt")).Path
+    } elseif ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nxrt/third_party/fefw-recomp/runtime/CMakeLists.txt") -PathType Leaf)) {
+        $candNxrt = Join-Path $Root "nxrt"
+        if (Test-PinnedRepoCheckout $candNxrt $PinnedNxrtCommit ([ref]$nxrtWhy)) {
+            $nxrtPath = (Resolve-Path -LiteralPath $candNxrt).Path
+        } else {
+            $rejections.Add("cached nxrt rejected: $nxrtWhy")
+        }
+    } elseif ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nxrt"))) {
+        $rejections.Add("bundled nxrt rejected: $nxrtWhy")
+    }
 
-    $existingLifter = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "lifter/third_party/fefw-recomp/recomp/nxrecomp/__main__.py") -PathType Leaf))
-    $bundledLifter  = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter/.ouroboros-pinned-commit.json") -PathType Leaf))
-    $lifterPath     = if ($existingLifter) { (Resolve-Path -LiteralPath (Join-Path $Root "lifter/third_party/fefw-recomp/recomp")).Path } elseif ($bundledLifter) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter")).Path } else { $null }
+    $lifterPath = $null
+    $lifterWhy = ""
+    if ($hasBundled -and (Test-PinnedRepoCheckout (Join-Path $BundledRoot "recomp/lifter") $PinnedLifterCommit ([ref]$lifterWhy)) -and
+        (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter/nxrecomp/__main__.py") -PathType Leaf)) {
+        $lifterPath = (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter")).Path
+    } elseif ($Root -and (Test-Path -LiteralPath (Join-Path $Root "lifter/third_party/fefw-recomp/recomp/nxrecomp/__main__.py") -PathType Leaf)) {
+        $candLifter = Join-Path $Root "lifter"
+        if (Test-PinnedRepoCheckout $candLifter $PinnedLifterCommit ([ref]$lifterWhy)) {
+            $lifterPath = (Resolve-Path -LiteralPath (Join-Path $candLifter "third_party/fefw-recomp/recomp")).Path
+        } else {
+            $rejections.Add("cached lifter rejected: $lifterWhy")
+        }
+    } elseif ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/lifter"))) {
+        $rejections.Add("bundled lifter rejected: $lifterWhy")
+    }
 
-    $existingNso    = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nso-reader/recomp") -PathType Container))
-    $bundledNso     = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader/.ouroboros-pinned-commit.json") -PathType Leaf))
-    $nsoPath        = if ($existingNso) { (Resolve-Path -LiteralPath (Join-Path $Root "nso-reader/recomp")).Path } elseif ($bundledNso) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader")).Path } else { $null }
+    $nsoPath = $null
+    $nsoWhy = ""
+    if ($hasBundled -and (Test-PinnedRepoCheckout (Join-Path $BundledRoot "recomp/nso-reader") $PinnedNsoCommit ([ref]$nsoWhy)) -and
+        (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader/nso.py") -PathType Leaf)) {
+        $nsoPath = (Resolve-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader")).Path
+    } elseif ($Root -and (Test-Path -LiteralPath (Join-Path $Root "nso-reader/recomp/nso.py") -PathType Leaf)) {
+        $candNso = Join-Path $Root "nso-reader"
+        if (Test-PinnedRepoCheckout $candNso $PinnedNsoCommit ([ref]$nsoWhy)) {
+            $nsoPath = (Resolve-Path -LiteralPath (Join-Path $candNso "recomp")).Path
+        } else {
+            $rejections.Add("cached nso-reader rejected: $nsoWhy")
+        }
+    } elseif ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "recomp/nso-reader"))) {
+        $rejections.Add("bundled nso-reader rejected: $nsoWhy")
+    }
 
-    $existingMedia  = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "media/bin/avcodec-63.dll") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root "media/lib/vpx.lib") -PathType Leaf))
-    $bundledMedia   = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "media/bin/avcodec-63.dll") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $BundledRoot "media/lib/vpx.lib") -PathType Leaf))
-    $mediaPath      = if ($existingMedia) { (Resolve-Path -LiteralPath (Join-Path $Root "media")).Path } elseif ($bundledMedia) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "media")).Path } else { $null }
+    $mediaReq = @("bin/avcodec-63.dll", "bin/avutil-61.dll", "bin/swresample-7.dll",
+                  "bin/libvpx-1.dll", "bin/libvorbis-0.dll", "bin/libogg-0.dll", "bin/libwinpthread-1.dll",
+                  "lib/avcodec.lib", "lib/avutil.lib", "lib/swresample.lib", "lib/vpx.lib", "lib/vorbis.lib", "lib/ogg.lib",
+                  "include/libavcodec/avcodec.h", "include/vpx/vpx_codec.h", "include/vorbis/codec.h")
+    $bundledMedia  = ($hasBundled -and (Test-RequiredFiles (Join-Path $BundledRoot "media") $mediaReq))
+    $existingMedia = ($Root -and (Test-RequiredFiles (Join-Path $Root "media") $mediaReq))
+    $mediaPath     = if ($bundledMedia) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "media")).Path } elseif ($existingMedia) { (Resolve-Path -LiteralPath (Join-Path $Root "media")).Path } else { $null }
+    if (!$mediaPath -and $Root -and (Test-Path -LiteralPath (Join-Path $Root "media") -PathType Container)) {
+        $rejections.Add("cached media kit at '$Root\media' is incomplete")
+    }
 
-    $existingTr     = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "translator/build/bin/Release/net10.0/spirv_harness.exe") -PathType Leaf))
-    $bundledTr      = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "translator/spirv_harness.exe") -PathType Leaf))
-    $translatorPath = if ($existingTr) { (Resolve-Path -LiteralPath (Join-Path $Root "translator/build/bin/Release/net10.0/spirv_harness.exe")).Path } elseif ($bundledTr) { (Resolve-Path -LiteralPath (Join-Path $BundledRoot "translator/spirv_harness.exe")).Path } else { $null }
+    $translatorPath = $null
+    foreach ($candTr in @(
+        $(if ($hasBundled) { Join-Path $BundledRoot "translator/spirv_harness.exe" }),
+        $(if ($Root) { Join-Path $Root "translator/build/bin/Release/net10.0/spirv_harness.exe" })
+    )) {
+        if (!$candTr -or !(Test-Path -LiteralPath $candTr -PathType Leaf)) { continue }
+        if (Test-RunnableTool $candTr @("--help") @(0,2) "usage:\s*spirv_harness") {
+            $translatorPath = (Resolve-Path -LiteralPath $candTr).Path
+            break
+        }
+        $rejections.Add("spirv_harness at '$candTr' failed functional --help check")
+    }
 
-    $existingGfx    = ($Root -and (Test-Path -LiteralPath (Join-Path $Root "graphics/sdl3/.verified-archive") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root "graphics/volk/.verified-archive") -PathType Leaf))
+    $existingGfx    = ($Root -and (Test-RequiredFiles (Join-Path $Root "graphics") @(
+        "sdl3/.verified-archive", "imgui/.verified-archive", "vma/.verified-archive",
+        "zstd/.verified-archive", "vulkan_headers/.verified-archive", "volk/.verified-archive")))
     $bundledGfx     = ($hasBundled -and (Test-Path -LiteralPath (Join-Path $BundledRoot "graphics/SDL3-3.4.18.tar.gz") -PathType Leaf))
+    if (!$existingGfx -and $Root -and (Test-Path -LiteralPath (Join-Path $Root "graphics") -PathType Container)) {
+        $rejections.Add("cached graphics sources at '$Root\graphics' failed .verified-archive completeness check")
+    }
 
     $dotnetExe = Find-Exe @("dotnet.exe", "C:\Program Files\dotnet\dotnet.exe")
     $dotnetHas10 = $false
@@ -336,6 +515,8 @@ function Detect-HostTools([string]$Root) {
         nasm              = $nasmExe
         pwsh              = $pwshExe
         clang_cl          = $clangCl
+        lld_link          = $lldLink
+        llvm_lib          = $llvmLib
         msvc_root         = $msvcRoot
         sdk_ver           = $sdkVer
         sdk_include       = $sdkInclude
@@ -356,6 +537,7 @@ function Detect-HostTools([string]$Root) {
         translator_ready  = [bool]$translatorPath
         translator_path   = $translatorPath
         toolchain_json    = $toolchainFile
+        rejections        = @($rejections)
     }
 }
 
@@ -654,6 +836,13 @@ if ($missingSystem.Count -gt 0) {
     throw "Missing required host system prerequisites: $($missingSystem -join ', ')."
 }
 
+foreach ($rej in $detected.rejections) {
+    if (!$Json) { Write-Host "[provision] Validation notice: $rej" }
+}
+if ($descriptorError -and !$Json) {
+    Write-Host "[provision] Existing toolchain descriptor rejected ($descriptorError); repairing affected entries only."
+}
+
 $DepsRoot = [IO.Path]::GetFullPath($DepsRoot)
 New-Item -ItemType Directory -Path $DepsRoot -Force | Out-Null
 $tmpDir = Join-Path $DepsRoot ".tmp"
@@ -765,9 +954,11 @@ try {
         NasmExe       = $detectedAfter.nasm
         Output        = $candidate
     }
-    if ($detectedAfter.git)     { $cfgArgs["GitExe"]     = $detectedAfter.git }
-    if ($glslangExe)            { $cfgArgs["GlslangExe"] = $glslangExe }
-    if ($detectedAfter.python)  { $cfgArgs["PythonExe"]  = $detectedAfter.python }
+    if ($detectedAfter.git)      { $cfgArgs["GitExe"]     = $detectedAfter.git }
+    if ($glslangExe)             { $cfgArgs["GlslangExe"] = $glslangExe }
+    if ($detectedAfter.python)   { $cfgArgs["PythonExe"]  = $detectedAfter.python }
+    if ($detectedAfter.lld_link) { $cfgArgs["LldLink"]    = $detectedAfter.lld_link }
+    if ($detectedAfter.llvm_lib) { $cfgArgs["LlvmLib"]    = $detectedAfter.llvm_lib }
     if ($detectedAfter.sdk_include -and $detectedAfter.sdk_library -and $detectedAfter.sdk_bin) {
         $cfgArgs["SdkInclude"] = $detectedAfter.sdk_include
         $cfgArgs["SdkLibrary"] = $detectedAfter.sdk_library

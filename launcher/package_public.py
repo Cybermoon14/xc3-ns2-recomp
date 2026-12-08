@@ -44,6 +44,7 @@ def source_file(path):
     if path.as_posix() in (
         "tests/test_launcher_r7.py","tests/test_standalone_r8.py","tests/test_premium_launcher.py",
         "tests/test_controller_prompts.py","tests/test_tools.py","tests/test_locale_and_portable.py",
+        "tests/test_object_cache_and_pipeline.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",

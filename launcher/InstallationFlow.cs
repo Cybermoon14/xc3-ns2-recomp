@@ -161,6 +161,26 @@ public partial class MainWindow
         catch { }
     }
 
+    private void AppendUiLogLine(string line)
+    {
+        AppendPersistentLog(line);
+        const int MaxUiLogChars = 60000;
+        const int KeepUiLogChars = 45000;
+        log.AppendLine(line);
+        if (log.Length > MaxUiLogChars)
+        {
+            var text = log.ToString();
+            int start = Math.Max(0, text.Length - KeepUiLogChars);
+            int nl = text.IndexOf('\n', start);
+            if (nl >= 0 && nl + 1 < text.Length) start = nl + 1;
+            log.Clear();
+            log.AppendLine("[... older log lines trimmed in view; full log in logs/install-diagnostics.log ...]");
+            log.Append(text, start, text.Length - start);
+        }
+        if (logControl != null) { logControl.Text = log.ToString(); logControl.ScrollToEnd(); }
+        UpdateLiveProgressFromLine(line);
+    }
+
     private void StartElapsedTimer()
     {
         installStartedUtc = DateTime.UtcNow;
@@ -514,10 +534,7 @@ public partial class MainWindow
             var stderrTask = proc.StandardError.ReadToEndAsync();
             while (await proc.StandardOutput.ReadLineAsync() is { } line)
             {
-                AppendPersistentLog(line);
-                if (log.Length < 60000) log.AppendLine(line);
-                if (logControl != null) { logControl.Text = log.ToString(); logControl.ScrollToEnd(); }
-                UpdateLiveProgressFromLine(line);
+                AppendUiLogLine(line);
             }
             await proc.WaitForExitAsync();
             var stderr = (await stderrTask).Trim();

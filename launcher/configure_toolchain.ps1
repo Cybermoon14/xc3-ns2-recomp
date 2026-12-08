@@ -10,6 +10,8 @@ param(
     [string]$Validator,
     [Parameter(Mandatory)][string]$Output,
     [string]$ClangCl,
+    [string]$LldLink,
+    [string]$LlvmLib,
     [string]$MsvcRoot,
     [string]$SdkRoot,
     [string]$SdkVersion,
@@ -98,6 +100,17 @@ if (!$Validator -and $env:VULKAN_SDK) {
     $sdkValidator = Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe"
     if (Test-Path -LiteralPath $sdkValidator -PathType Leaf) { $Validator = $sdkValidator }
 }
+if ($ClangCl) {
+    $clangDir = Split-Path -Parent $ClangCl
+    if (!$LldLink) {
+        $cand = Join-Path $clangDir "lld-link.exe"
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { $LldLink = $cand }
+    }
+    if (!$LlvmLib) {
+        $cand = Join-Path $clangDir "llvm-lib.exe"
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { $LlvmLib = $cand }
+    }
+}
 
 if (!$PowerShellExe) {
     $pwshCandidate = Join-Path $PSHOME "pwsh.exe"
@@ -133,6 +146,10 @@ $optGlslang = ExecutablePath $GlslangExe "glslangValidator" $false
 if ($optGlslang) { $executables["Glslang"] = $optGlslang }
 $optPython = ExecutablePath $PythonExe "python" $false
 if ($optPython) { $executables["Python"] = $optPython }
+$optLld = ExecutablePath $LldLink "lld-link" $false
+if ($optLld) { $executables["LldLink"] = $optLld }
+$optLlvmLib = ExecutablePath $LlvmLib "llvm-lib" $false
+if ($optLlvmLib) { $executables["LlvmLib"] = $optLlvmLib }
 
 $paths = [ordered]@{}
 $hashes = [ordered]@{}

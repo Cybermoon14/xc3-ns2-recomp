@@ -14,10 +14,32 @@ param(
     [string]$Python,
     [string]$Glslang,
     [string]$VerifiedGenericRuntime,
+    [int]$ParallelJobs = 0,
     [switch]$ProfileInstrumentation,
     [switch]$ConfigureOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($ParallelJobs -le 0) {
+    $ParallelJobs = [Math]::Min(6, [Math]::Max(2, [int]([Environment]::ProcessorCount / 2)))
+}
+
+function Clear-StaleCMakeCacheIfRelocated {
+    param([string]$BuildDir, [string]$SourceDir)
+    $cache = Join-Path $BuildDir 'CMakeCache.txt'
+    if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { return }
+    $expected = (Resolve-Path -LiteralPath $SourceDir).Path.Replace('\', '/').TrimEnd('/')
+    $line = Select-String -LiteralPath $cache -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' | Select-Object -First 1
+    if ($null -eq $line) { return }
+    $actual = $line.Matches[0].Groups[1].Value.Trim().Replace('\', '/').TrimEnd('/')
+    if (![string]::Equals($actual, $expected, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host "Resetting stale CMake cache in $BuildDir (source moved from '$actual' to '$expected')."
+        Remove-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+        $cmakeFiles = Join-Path $BuildDir 'CMakeFiles'
+        if (Test-Path -LiteralPath $cmakeFiles) {
+            Remove-Item -LiteralPath $cmakeFiles -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
 $repo = Split-Path -Parent $PSScriptRoot
 $pin = '8f73e6044b2832d6418ec7a3a1552434c9d80c08'
@@ -58,10 +80,11 @@ $nxrtArgs = @('-S',"$nxrt/runtime",'-B',$generic,
     "-DNXRT_VORBIS_INCLUDE=$Media/include","-DNXRT_VORBIS_LIB=$Media/lib/vorbis.lib","-DNXRT_OGG_LIB=$Media/lib/ogg.lib")
 if ($Nasm) { $nxrtArgs += "-DNXRT_NASM=$Nasm" }
 if (!$VerifiedGenericRuntime) {
+    Clear-StaleCMakeCacheIfRelocated -BuildDir $generic -SourceDir "$nxrt/runtime"
     & cmake @nxrtArgs @common @vendorSources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($ConfigureOnly) { exit 0 }
-    & cmake --build $generic --target nxrt nxrt_gfx --parallel 2
+    & cmake --build $generic --target nxrt nxrt_gfx --parallel $ParallelJobs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 $settings = @(
@@ -83,9 +106,10 @@ if ($ProfileInstrumentation) {
     if (!(Test-Path -LiteralPath $profileRuntime -PathType Leaf)) { throw "The selected clang-cl has no profiling runtime." }
     $settings += @("-DOUROBOROS_R3_PGO_GEN=ON", "-DLLVM_PROFILE_RT=$profileRuntime")
 }
+Clear-StaleCMakeCacheIfRelocated -BuildDir $native -SourceDir "$repo/runtime/windows_native"
 & cmake @settings @common
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& cmake --build $native --target xc3 --parallel 2
+& cmake --build $native --target xc3 --parallel $ParallelJobs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # This codec helper has no game inputs. Build it locally with the pinned source.
 $textureSource = Join-Path $nxrt 'tools/textures/src'

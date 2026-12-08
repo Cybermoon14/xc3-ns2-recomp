@@ -2,11 +2,14 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 from preflight import BASES, plan
 
@@ -48,17 +51,36 @@ def generate(root, entry, exefs, backend, workers):
     name = entry["name"]
     destination = root / f"{name}-lift"
     manifest = destination / "generated-files.json"
-    if manifest.is_file():
-        cached = json.loads(manifest.read_text(encoding="utf-8"))
+    commit = tool_commit(backend)
+
+    def _valid_cached():
+        if not manifest.is_file():
+            return False, "missing generated-files.json"
+        try:
+            raw = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return False, f"corrupt generated-files.json: {exc}"
+        if isinstance(raw, dict) and "files" in raw and isinstance(raw["files"], dict):
+            if raw.get("module_sha256") != entry["sha256"]:
+                return False, "module ExeFS SHA-256 changed"
+            if raw.get("nxrecomp_commit") != commit:
+                return False, "nxrecomp lifter revision changed"
+            cached = raw["files"]
+        else:
+            cached = raw
         existing = {path.name for path in destination.glob("*.cpp")}
-        if existing == {filename for filename in cached if filename.endswith(".cpp")} and all(
-                (destination / name).is_file() and hash_file(destination / name) == digest
-                for name, digest in cached.items()):
+        if existing != {filename for filename in cached if filename.endswith(".cpp")}:
+            return False, "generated C++ file set differs"
+        if not all((destination / fname).is_file() and hash_file(destination / fname) == digest for fname, digest in cached.items()):
+            return False, "generated file digest mismatch"
+        return True, "ok"
+
+    if destination.exists():
+        ok, reason = _valid_cached()
+        if ok:
             print(f"cache hit: {destination}", flush=True)
             return
-        raise ValueError(f"cached code changed: {destination}")
-    if destination.exists():
-        raise ValueError(f"output directory already exists without a manifest: {destination}")
+        print(f"regenerating {destination}: {reason}", flush=True)
 
     shards = {"main": 64, "rtld": 2}.get(name, 16)
     with tempfile.TemporaryDirectory(dir=root, prefix=f".{name}-") as scratch:
@@ -75,17 +97,35 @@ def generate(root, entry, exefs, backend, workers):
         files = sorted(output.glob("*.cpp")) + [output / "funcs.h"]
         if not (output / f"module_{name}.cpp").is_file() or len(files) < 3:
             raise ValueError(f"incomplete generated module: {name}")
+        manifest_payload = {
+            "module": name,
+            "module_sha256": entry["sha256"],
+            "nxrecomp_commit": commit,
+            "files": {path.name: hash_file(path) for path in files},
+        }
         (output / "generated-files.json").write_text(
-            json.dumps({path.name: hash_file(path) for path in files}, indent=2) + "\n", encoding="utf-8")
+            json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
         (output / "lift.log").write_text(log, encoding="utf-8")
-        for attempt in range(6):
-            try:
-                output.rename(destination)
-                break
-            except PermissionError:
-                if destination.exists() or attempt==5:
-                    raise
-                time.sleep(0.25*(attempt+1))
+        stale = None
+        if destination.exists():
+            stale = root / f".stale-{name}-{os.getpid()}-{uuid.uuid4().hex}"
+            destination.rename(stale)
+        try:
+            for attempt in range(6):
+                try:
+                    output.rename(destination)
+                    break
+                except PermissionError:
+                    if attempt == 5:
+                        raise
+                    time.sleep(0.25 * (attempt + 1))
+        except Exception:
+            if stale is not None and stale.exists() and not destination.exists():
+                stale.rename(destination)
+            raise
+        finally:
+            if stale is not None and stale.exists():
+                shutil.rmtree(stale, ignore_errors=True)
 
 
 def main():
