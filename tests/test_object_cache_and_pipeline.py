@@ -124,10 +124,11 @@ def create_153_shards(lift_root: Path) -> Path:
     return lift_root
 
 
-def write_mock_compiler(root: Path, log_path: Path, state_file: Path, *, py_exe: str | None = None) -> Path:
+def write_mock_compiler(root: Path, calls_dir: Path, state_file: Path, *, py_exe: str | None = None) -> Path:
+    calls_dir.mkdir(parents=True, exist_ok=True)
     py = py_exe or sys.executable
     script = root / "mock_clang_cl.py"
-    script.write_text(f'''import hashlib, json, pathlib, struct, sys
+    script.write_text(f'''import hashlib, json, pathlib, struct, sys, uuid
 
 def coff(payload):
     hdr_sz = 60
@@ -144,8 +145,7 @@ if "--version" in sys.argv:
 fo = [a[3:] for a in sys.argv if a.startswith("/Fo")][0]
 src = pathlib.Path(sys.argv[-1])
 rel = f"{{src.parent.name}}/{{src.name}}"
-with pathlib.Path({str(log_path)!r}).open("a", encoding="utf-8") as lf:
-    lf.write(rel + "\\n")
+(pathlib.Path({str(calls_dir)!r}) / f"{{uuid.uuid4().hex}}.call").write_text(rel + "\\n", encoding="utf-8")
 
 mode = state.get("modes", {{}}).get(rel, state.get("default", "ok"))
 if mode == "fail_no_output":
@@ -252,7 +252,7 @@ class ObjectCacheFailureInjectionTests(unittest.TestCase):
         inc.mkdir()
         (inc / "runtime.h").write_text("#pragma once\n#define NX 1\n", encoding="utf-8")
         out = root / "objects"
-        calls = root / "calls.log"
+        calls = root / "calls_dir"
         state = root / "mock_state.json"
         state.write_text(json.dumps({"modes": {}, "version": "clang version 19.1.7"}), encoding="utf-8")
         mock_cc = write_mock_compiler(root, calls, state)
@@ -274,7 +274,7 @@ class ObjectCacheFailureInjectionTests(unittest.TestCase):
 
             r1 = self._run_builder(root, mock_cc, inc, lift, out)
             self.assertNotEqual(r1.returncode, 0)
-            self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 153)
+            self.assertEqual(len(list(calls.glob("*.call"))), 153)
             self.assertFalse((out / "build_manifest.json").exists())
             for rel in seven_bad:
                 mod, cpp = rel.split("/")
@@ -285,18 +285,20 @@ class ObjectCacheFailureInjectionTests(unittest.TestCase):
             self.assertEqual(failures["failed_count"], 7)
 
             # Re-run WITHOUT fixing failures: must retry all 7 and MUST NOT return 0!
-            calls.unlink()
+            for f in calls.glob("*.call"):
+                f.unlink()
             r_retry_fail = self._run_builder(root, mock_cc, inc, lift, out)
             self.assertNotEqual(r_retry_fail.returncode, 0)
-            self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 7)
+            self.assertEqual(len(list(calls.glob("*.call"))), 7)
             self.assertFalse((out / "build_manifest.json").exists())
 
             # Fix the 7 failures and resume: compiles ONLY those 7 and succeeds with 153/153 verified.
-            calls.unlink()
+            for f in calls.glob("*.call"):
+                f.unlink()
             state.write_text(json.dumps({"modes": {}, "version": "clang version 19.1.7"}), encoding="utf-8")
             r2 = self._run_builder(root, mock_cc, inc, lift, out)
             self.assertEqual(r2.returncode, 0, msg=r2.stdout + r2.stderr)
-            self.assertEqual(len(calls.read_text(encoding="utf-8").splitlines()), 7)
+            self.assertEqual(len(list(calls.glob("*.call"))), 7)
             bm = json.loads((out / "build_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(bm["verified_objects"], 153)
             self.assertEqual(bm["reused_shards"], 146)
@@ -464,12 +466,13 @@ class ObjectCacheFailureInjectionTests(unittest.TestCase):
                     with clean_install.lock_directory(dest):
                         pass
 
-            # Verify Detect-HostTools rejects incomplete cached nso-reader & winsdk with clear message
+            # Verify Detect-HostTools rejects incomplete cached nso-reader & nxrt with clear reasons
             ps_script = str(ROOT / "launcher/provision_dependencies.ps1")
             deps = Path(td) / "deps"
             (deps / "nso-reader/recomp").mkdir(parents=True)
             (deps / "nso-reader/recomp/nso.py").write_text("# invalid no pin\n", encoding="utf-8")
-            (deps / "winsdk/broken").mkdir(parents=True)
+            (deps / "nxrt/third_party/fefw-recomp/runtime").mkdir(parents=True)
+            (deps / "nxrt/third_party/fefw-recomp/runtime/CMakeLists.txt").write_text("# unpinned\n", encoding="utf-8")
             cmd = f"""
 $tokens = $null; $errs = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile('{ps_script.replace("'", "''")}', [ref]$tokens, [ref]$errs)
@@ -492,9 +495,10 @@ $res | ConvertTo-Json -Depth 4
             self.assertEqual(r.returncode, 0, msg=r.stdout + r.stderr)
             info = json.loads(r.stdout)
             self.assertFalse(info["nso_ready"])
+            self.assertFalse(info["nxrt_ready"])
             rejs = " | ".join(info["rejections"])
             self.assertIn("cached nso-reader rejected", rejs)
-            self.assertIn("cached DepsRoot winsdk layout is incomplete", rejs)
+            self.assertIn("cached nxrt rejected", rejs)
 
     def test_09_verify_toolchain_rejects_broken_or_missing_tools(self):
         with tempfile.TemporaryDirectory() as td:
