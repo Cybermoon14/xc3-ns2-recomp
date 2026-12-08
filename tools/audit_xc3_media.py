@@ -5,12 +5,18 @@ from collections import defaultdict
 import struct
 import zlib
 
-import zstandard
-
-from audit_xc3_corpus import ArchiveIndex, archive_pairs
 import json
 from pathlib import Path
 import subprocess
+import sys
+
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+import zstandard
+
+from audit_xc3_corpus import ArchiveIndex, archive_pairs
 
 KEYS = ("codec_type", "codec_name", "width", "height", "avg_frame_rate", "r_frame_rate",
         "pix_fmt", "bits_per_raw_sample", "bits_per_sample", "channels", "sample_rate")

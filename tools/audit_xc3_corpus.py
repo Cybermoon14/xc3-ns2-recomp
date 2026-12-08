@@ -11,6 +11,11 @@ import json
 import mmap
 from pathlib import Path, PurePosixPath
 import struct
+import sys
+
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
 from audit_nup import NO_DIR, PACKAGE, TOC, Nup, audit as audit_nup, describe_exefs
 from stage_m4_content import walk

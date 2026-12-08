@@ -320,6 +320,20 @@ Write-Output 'PARTIAL_LAYOUT_REJECTED_OK'
             with self.assertRaisesRegex(ValueError, "Python dependency preflight"):
                 clean_install.verify_python_toolchain({"Lifter": bad_lifter})
 
+    def test_15_pipeline_cli_scripts_run_under_isolated_python(self):
+        cli_scripts = [
+            "launcher/backend.py", "launcher/build_inputs.py", "launcher/build_shaders.py",
+            "tools/m4_relocations.py", "tools/shader_parity.py", "tools/extract_xc3_shader_containers.py",
+            "tools/translate_r4_incremental.py", "tools/prepare_controller_prompts.py",
+            "tools/stage_m4_content.py", "tools/preflight.py", "tools/audit_xc3_corpus.py",
+            "tools/audit_xc3_media.py", "tools/lift_sdk_extra_entries.py", "tools/make_ui_catalog.py",
+            "scripts/build_lifted_r3.py",
+        ]
+        for rel in cli_scripts:
+            r = subprocess.run([sys.executable, "-I", "-B", str(ROOT / rel), "--help"],
+                               capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, msg=f"{rel} failed under -I -B:\n{r.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

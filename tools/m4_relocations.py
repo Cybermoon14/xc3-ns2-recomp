@@ -6,6 +6,10 @@ from pathlib import Path
 import struct
 import sys
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
 from compare_nso import load_module
 from preflight import BASES, plan
 

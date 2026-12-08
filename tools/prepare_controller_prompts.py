@@ -8,7 +8,12 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+import sys
 import zlib
+
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
 import zstandard
 from PIL import Image

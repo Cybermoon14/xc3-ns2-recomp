@@ -6,7 +6,12 @@ import io
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
+
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
 import zstandard
 
