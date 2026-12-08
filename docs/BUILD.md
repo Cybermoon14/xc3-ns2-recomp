@@ -28,9 +28,23 @@ Install the following official tools on Windows `x64`:
 - **Visual Studio Build Tools (C++ x64)**, **Windows 10/11 SDK**, and **LLVM `clang-cl`** (LLVM 19 family tested).
 - **Khronos SPIRV-Tools (`spirv-val.exe`)** supporting Vulkan 1.3 validation (e.g., from the official Vulkan SDK).
 
-## 3. Pinned Upstream Sources & Dependencies
+## 3. Automated Dependency Detection & Provisioning
 
-Acquire the following upstream repositories at their exact pinned revisions (verified by the build scripts):
+Check which host build prerequisites are already installed:
+
+```powershell
+pwsh -File launcher/provision_dependencies.ps1 -CheckOnly
+```
+
+Automatically install Python requirements, download/verify the 6 pinned graphics/compression source archives (`SDL3`, `Dear ImGui`, `VulkanMemoryAllocator`, `Vulkan-Headers`, `volk`, `Zstandard`), check out the exact pinned upstream revisions (`NXRT`, `nxrecomp` lifter, NSO reader), and build the SURED-capable shader translator (`spirv_harness.exe`):
+
+```powershell
+pwsh -File launcher/provision_dependencies.ps1 -DepsRoot <deps-dir>
+```
+
+If you already have a local FFmpeg/libvpx/libvorbis/libogg media development kit, pass `-Media <media-kit-dir> -OutputDescriptor toolchain.local.json` to generate the verified descriptor in the same step.
+
+### Manual Upstream Pins (Reference)
 
 1. **NXRT runtime (`weile10000/xc2-ns2-recomp`):** checkout commit `8f73e6044b2832d6418ec7a3a1552434c9d80c08` with its nested `third_party/fefw-recomp` submodule populated.
 2. **Static lifter (`weile10000/xc2-ns2-recomp`):** checkout commit `80620fe41f735471f03b67b99972a6233fe43557` with `nxrecomp` built.

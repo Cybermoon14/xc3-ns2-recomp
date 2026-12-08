@@ -18,14 +18,19 @@ REQUIRED = (
     "launcher/Themes/Colors.xaml", "launcher/Themes/Controls.xaml", "launcher/Themes/Typography.xaml",
     "launcher/backend.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
     "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py",
-    "launcher/configure_toolchain.ps1", "launcher/build_profile_variant.py", "launcher/shader-reference-r4.tsv",
+    "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1",
+    "launcher/build_profile_variant.py", "launcher/shader-reference-r4.tsv",
     "launcher/shader-reference-exclusions.json", "launcher/archive-fingerprints.json",
+    "launcher/toolchain.example.json", "launcher/launcher.paths.example.json",
     "runtime/windows_native/CMakeLists.txt", "runtime/first_boot/boot.cpp",
     "runtime/first_boot/controller_prompts.cpp", "runtime/first_boot/xc3_play_ui.cpp",
     "scripts/build_lifted_r3.py", "scripts/train_r3_pgo.py",
     "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp",
     "tools/m4_relocations.py", "tools/shader_parity.py", "tools/translate_r4_incremental.py",
-    "docs/runtime-defaults.ini", "LICENSE", "README.md", "localization/ja-JP.json",
+    "docs/QUICKSTART.md", "docs/BUILD.md", "docs/runtime-defaults.ini",
+    "LICENSE", "THIRD_PARTY_NOTICES.md", "CREDITS.md", "CODE_PROVENANCE.md", "README.md",
+    "localization/en-US.json", "localization/ja-JP.json", "localization/pt-BR.json",
+    "localization/es-ES.json", "localization/zh-CN.json",
 )
 
 
@@ -78,28 +83,58 @@ def package(release,export,archive):
     for name in REQUIRED:
         if not (release / name).is_file():
             raise FileNotFoundError(f"Package is missing a standalone source input: {name}")
+    for pdb in list(release.rglob("*.pdb")):
+        pdb.unlink()
     for path in release.rglob("*"):
-        if path.name.casefold() in {PRIVATE_HANDOFF,"xc3.exe","launcher.paths.json","launcher.user.json","boot.log","relr.tsv"} or path.suffix.lower() in {
-            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".sav",".obj",".profdata",".bin",".pdb"
+        if path.name.casefold() in {PRIVATE_HANDOFF,"xc3.exe","launcher.paths.json","launcher.user.json","boot.log","relr.tsv","toolchain.local.json"} or path.suffix.lower() in {
+            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".bin",".pdb",".keys",".7z"
         }:
             raise ValueError(f"Unexpected public package entry: {path.name}")
     head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()
-    summary={"launcher_version":"0.1.0-r8-preview","source_commit":head,"scope":"launcher preview",
-             "includes_game_runtime":False,"clean_installation_approved":False}
+    summary={
+        "launcher_version":"0.1.0-preview",
+        "source_commit":head,
+        "scope":"initial Windows preview",
+        "default_language":"en-US",
+        "supported_languages":["en-US","zh-CN","ja-JP","pt-BR","es-ES"],
+        "includes_game_runtime":False,
+        "auto_updater_enabled":False,
+        "clean_installation_approved":False,
+    }
     (release/"BUILD_INFO.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")
-    files=[p for p in sorted(release.rglob("*")) if p.is_file() and p.name!="SHA256SUMS"]
-    with (release/"SHA256SUMS").open("w",encoding="utf-8",newline="\n") as out:
+    quickstart_txt = (
+        "Project Ouroboros — XC3 NS2 Recomp (v0.1.0-preview Windows x64)\n"
+        "Beyond the limits of Aionios.\n\n"
+        "IMPORTANT — BRING YOUR OWN GAME\n"
+        "This package does NOT include Xenoblade Chronicles 3, game dumps, ROMs, keys, or shaders.\n"
+        "Target version: Xenoblade Chronicles 3 — Nintendo Switch 2 Edition 3.0.0 (Program ID 040074F013262001).\n\n"
+        "QUICK START\n"
+        "1. Extract this entire ZIP to a clean folder (for example, C:\\Games\\ProjectOuroboros).\n"
+        "2. Check host build prerequisites:\n"
+        "     pwsh -File launcher\\provision_dependencies.ps1 -CheckOnly\n"
+        "3. Provision official upstream dependencies and generate toolchain.local.json (see docs\\BUILD.md).\n"
+        "4. Launch xc3-launcher.exe (English default; 5 languages available under Language).\n"
+        "5. Open Installation, select your authorized plaintext NUP or extracted dump (exefs + content),\n"
+        "   verify Program ID 040074F013262001, and run Build from Source.\n\n"
+        "Documentation: docs\\QUICKSTART.md, docs\\BUILD.md, docs\\SETTINGS.md, docs\\TROUBLESHOOTING.md\n"
+        "Repository:    https://github.com/Cybermoon14/xc3-ns2-recomp\n"
+        "License:       GPL-3.0 (see LICENSE, THIRD_PARTY_NOTICES.md, and licenses\\)\n"
+    )
+    (release/"QUICKSTART.txt").write_text(quickstart_txt,encoding="utf-8",newline="\n")
+    files=[p for p in sorted(release.rglob("*")) if p.is_file() and p.name not in {"SHA256SUMS","SHA256SUMS.txt"}]
+    with (release/"SHA256SUMS.txt").open("w",encoding="utf-8",newline="\n") as out:
         for p in files:
             with p.open("rb") as stream:
                 identity=hashlib.file_digest(stream,"sha256").hexdigest()
             out.write(f"{identity}  {p.relative_to(release).as_posix()}\n")
-    with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=4) as bundle:
-        for p in [*files,release/"SHA256SUMS"]:
+    with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as bundle:
+        for p in [*files,release/"SHA256SUMS.txt"]:
             bundle.write(p,p.relative_to(release).as_posix())
     with zipfile.ZipFile(archive) as bundle:
         if bundle.testzip() is not None or len(bundle.namelist())!=len(files)+1:
             raise ValueError("Archive integrity validation failed.")
-    print(json.dumps({"source_commit":head,"packaged_entries":len(files)+1,"archive_bytes":archive.stat().st_size}))
+    archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest()
+    print(json.dumps({"source_commit":head,"packaged_entries":len(files)+1,"archive_bytes":archive.stat().st_size,"archive_sha256":archive_sha256}))
 
 
 if __name__=="__main__":

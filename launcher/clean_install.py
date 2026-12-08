@@ -147,7 +147,9 @@ def restore_source_file(root, name, manifest):
         cache = shader_cache_path(pack)
         content = defaults.read_text(encoding="utf-8").rstrip()
         content += f"\n\n[nvn]\nshader_cache = {cache}\n"
-        content += "gob_switch1 = 1\ntex_preupload = 1\nmultipool_snap = 1\n\n[memory]\nvamm_lazy_commit = 1\n"
+        content += "gob_switch1 = 1\ntex_preupload = 1\nmultipool_snap = 1\nmultipool_strict_sync = 0\n"
+        content += "tex_prep_mb = 192\nmirror_valid_s = 20\nshader_preload_mb = 256\nshader_preload_threads = 2\n"
+        content += "\n[memory]\nvamm_lazy_commit = 1\n"
         payload = content.encode("utf-8")
     elif name == "controls.ini":
         payload = (
@@ -283,7 +285,8 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     runtime_sources += sorted((source_root/"localization").glob("*.json"))
     runtime_sources += [source_root/"launcher/build_native.ps1", source_root/"tools/make_ui_catalog.py",
                         source_root/"tools/prepare_m6_deps.ps1", source_root/"tools/r6_bc7_bridge.cpp",
-                        source_root/"tools/lift_sdk_extra_entries.py"]
+                        source_root/"tools/lift_sdk_extra_entries.py",
+                        source_root/"resources/windows/xc3.rc", source_root/"assets/branding/ouroboros.ico"]
     runtime_sources += sorted((source_root/"tools").glob("patch_*.py"))
     work("Compile the generic runtime and link the new executable", native_args, [compiled,encoder],
          dependencies=[cpu_receipt, cpu/"module_table.inc"], tools_source=runtime_sources)

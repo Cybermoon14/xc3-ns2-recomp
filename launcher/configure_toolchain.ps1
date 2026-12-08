@@ -7,7 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Graphics,
     [Parameter(Mandatory)][string]$NsoReader,
     [Parameter(Mandatory)][string]$Translator,
-    [Parameter(Mandatory)][string]$Validator,
+    [string]$Validator,
     [Parameter(Mandatory)][string]$Output,
     [string]$ClangCl,
     [string]$MsvcRoot,
@@ -46,8 +46,20 @@ if (!$MsvcRoot) {
 }
 
 if (!$SdkRoot) {
-    $kits = Get-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows Kits/Installed Roots" -ErrorAction SilentlyContinue
-    $SdkRoot = $kits.KitsRoot10
+    foreach ($regPath in @(
+        "HKLM:/SOFTWARE/Microsoft/Windows Kits/Installed Roots",
+        "HKLM:/SOFTWARE/WOW6432Node/Microsoft/Windows Kits/Installed Roots"
+    )) {
+        $kits = Get-ItemProperty $regPath -ErrorAction SilentlyContinue
+        if ($kits -and $kits.KitsRoot10 -and (Test-Path -LiteralPath $kits.KitsRoot10 -PathType Container)) {
+            $SdkRoot = $kits.KitsRoot10
+            break
+        }
+    }
+    if (!$SdkRoot) {
+        $fallbackKit = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10"
+        if (Test-Path -LiteralPath $fallbackKit -PathType Container) { $SdkRoot = $fallbackKit }
+    }
     if (!$SdkRoot) { throw "Install an official Windows SDK or set -SdkRoot." }
 }
 if (!$SdkVersion) {
@@ -68,6 +80,11 @@ $directories = [ordered]@{
     SdkLibrary = Join-Path $SdkRoot "Lib/$SdkVersion"
     SdkBin = Join-Path $SdkRoot "bin/$SdkVersion/x64"
 }
+if (!$Validator -and $env:VULKAN_SDK) {
+    $sdkValidator = Join-Path $env:VULKAN_SDK "Bin/spirv-val.exe"
+    if (Test-Path -LiteralPath $sdkValidator -PathType Leaf) { $Validator = $sdkValidator }
+}
+
 $executables = [ordered]@{
     Translator = ExecutablePath $Translator "spirv_harness"
     Validator = ExecutablePath $Validator "spirv-val"
