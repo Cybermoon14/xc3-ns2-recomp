@@ -144,12 +144,25 @@ def package(release,export,archive,portable_toolchain=None):
         "License:       GPL-3.0 (see LICENSE, THIRD_PARTY_NOTICES.md, and licenses\\)\n"
     )
     (release/"QUICKSTART.txt").write_text(quickstart_txt,encoding="utf-8",newline="\n")
-    files=[p for p in sorted(release.rglob("*")) if p.is_file() and p.name not in {"SHA256SUMS","SHA256SUMS.txt"}]
+    root_checksums = {release / "SHA256SUMS", release / "SHA256SUMS.txt"}
+    files = [path for path in sorted(release.rglob("*")) if path.is_file() and path not in root_checksums]
+    package_hashes = {}
     with (release/"SHA256SUMS.txt").open("w",encoding="utf-8",newline="\n") as out:
         for p in files:
             with p.open("rb") as stream:
                 identity=hashlib.file_digest(stream,"sha256").hexdigest()
-            out.write(f"{identity}  {p.relative_to(release).as_posix()}\n")
+            relative = p.relative_to(release).as_posix()
+            package_hashes[relative] = identity
+            out.write(f"{identity}  {relative}\n")
+    if bundled_portable:
+        pinned_root = release / "toolchain/recomp"
+        for component in ("lifter", "nso-reader", "nxrt"):
+            pinned = pinned_root / component
+            stamp = json.loads((pinned / ".ouroboros-pinned-commit.json").read_text(encoding="utf-8"))
+            for name, expected in stamp["files"].items():
+                packaged = (pinned / name).relative_to(release).as_posix()
+                if package_hashes.get(packaged) != expected:
+                    raise ValueError(f"Pinned {component} file omitted or changed in the package: {name}.")
     with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as bundle:
         for p in [*files,release/"SHA256SUMS.txt"]:
             bundle.write(p,p.relative_to(release).as_posix())
