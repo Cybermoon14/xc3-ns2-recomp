@@ -11,9 +11,14 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x86--64-0A66C2?style=flat-square" alt="Platform: Windows x86-64">
+  <img src="https://img.shields.io/badge/Release-v0.1.0--preview%20(Prerelease)-1F6FEB?style=flat-square" alt="Release: v0.1.0-preview (Prerelease)">
   <img src="https://img.shields.io/badge/Target%20Version-3.0.0%20(040074F013262001)-8B1E3F?style=flat-square" alt="Target Version: 3.0.0">
-  <img src="https://img.shields.io/badge/Status-Early%20Preview%20(Experimental)-D97706?style=flat-square" alt="Status: Early Preview">
   <img src="https://img.shields.io/badge/License-GPL--3.0-2E7D32?style=flat-square" alt="License: GPL-3.0">
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.0-preview">Download Project Ouroboros v0.1.0-preview (Windows x64 Prerelease)</a></strong><br>
+  <sub><code>xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip</code> · SHA-256: <code>6c38f860a0ab8137185c28725ac462f7e9de4db1df8d094a1f5e7e3b0eed72f1</code></sub>
 </p>
 
 <p align="center">
@@ -41,7 +46,7 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 - **Target game version:** `3.0.0` (Nintendo Switch 2 Edition)
 - **Program ID:** `040074F013262001`
 - **Platform:** Windows 10 / 11 (`x86-64`)
-- **Planned first public release:** `v0.1.0` *(current source state: development preview; independent clean-host Windows acceptance is still pending)*
+- **Latest public release:** [`v0.1.0-preview` (Prerelease)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.0-preview) *(interactive graphical NUP installation and game launch completed by the user on the development system; independent clean-host Windows acceptance and full campaign playthrough remain open)*
 
 ---
 
@@ -83,15 +88,26 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 
 ---
 
-## Installation Instructions
+## Download & Installation
 
-1. **Download & extract the self-contained Windows preview ZIP** (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`). It already bundles the portable open-source toolchain (`Python 3.11 + packages`, `LLVM clang-cl/lld`, `CMake`, `Ninja`, `NASM`, `SPIRV-Tools`, `glslangValidator`, precompiled generic `SURED` shader translator, FFmpeg/codec kit, graphics archives, and pinned upstream `NXRT`/`nxrecomp` sources) — no manual developer tools, PATH edits, or PowerShell commands are required.
-2. **Launch `xc3-launcher.exe`** and open the **Installation** tab.
-3. **Select your game source & destination:** Choose either your authorized plaintext **NUP** package (`Select NUP`) or an **extracted game directory** (`Select folder`, containing `exefs` + `content`), and pick a clean or resumable destination folder (~40 GiB free for NUP, ~8 GiB free for extracted dump).
-4. **Click `Install Game`:** The launcher verifies Program ID `040074F013262001` (`3.0.0`), checks disk space across affected drives, reuses existing dependencies where present, asks for your explicit consent before downloading proprietary Microsoft Windows SDK / MSVC CRT headers & libraries from official Microsoft servers (if not already present on your PC), compiles the runtime (`153` objects, `121,042` RELR), and prepares/validates all `30,776` required Vulkan 1.3 shaders automatically.
-5. **Play:** Once verified, **Play** unlocks automatically on the Home screen.
+> **[Download Project Ouroboros v0.1.0-preview — Windows x64 (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.0-preview)**  
+> Verify archive SHA-256 against [`SHA256SUMS.txt`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.1.0-preview/SHA256SUMS.txt): `6c38f860a0ab8137185c28725ac462f7e9de4db1df8d094a1f5e7e3b0eed72f1`
 
-For step-by-step instructions and dependency details, see [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/BUILD.md](docs/BUILD.md), and `DEPENDENCIES.json` inside the release package.
+1. **Download and extract the Windows package** (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`) to a folder of your choice.
+2. **Open `xc3-launcher.exe`** (English by default; switchable across 5 languages under **Language**).
+3. **Select your authorized Xenoblade Chronicles 3 Switch 2 Edition 3.0.0 NUP** (`Select NUP`, or choose an authorized extracted `exefs + content` folder via `Select folder`).
+4. **Choose the installation destination** (~40 GiB free for NUP preparation, ~8 GiB free for an extracted dump).
+5. **Click `Install Game`** and grant consent if prompted for any missing Microsoft Windows SDK / MSVC CRT downloads.
+6. **Launch the game** from the launcher once preparation completes cleanly.
+
+### Bundled Toolchain & External Microsoft Dependencies
+
+- **Already bundled inside `toolchain\` (no manual developer setup required):** Portable Python `3.11.9` (`Pillow`, `zstandard`, `capstone`, `lz4`), `LLVM 19.1.7` (`clang-cl`, `lld-link`, `llvm-lib`), `CMake 3.31.6`, `Ninja 1.12.1`, `NASM 2.16.03`, Khronos `SPIRV-Tools 1.4.363.0` + `glslangValidator 16.7.0`, precompiled generic `spirv_harness.exe`, FFmpeg + `libvpx`/`libvorbis`/`libogg` media kit, 6 graphics source archives (`SDL3`, `ImGui`, `VMA`, `zstd`, `Vulkan-Headers`, `volk`), and pinned upstream `NXRT`/`nxrecomp`/`nso-reader` sources.
+- **Automatic official Microsoft downloads (only if absent on your PC, after explicit user consent):**
+  - **Microsoft Windows SDK C++ (`10.0.26100.4948`)** via official NuGet (~65 MiB) — headers, x64 import libraries, `rc.exe`, and `mt.exe`.
+  - **Microsoft Visual C++ `14.44` CRT & Linker** via official Visual Studio channel VSIX packages (~77 MiB) — CRT headers, x64 static libraries, and `link.exe`.
+
+For full dependency manifests and notices, inspect `DEPENDENCIES.json` inside the release package, [docs/QUICKSTART.md](docs/QUICKSTART.md), and [docs/BUILD.md](docs/BUILD.md).
 
 ---
 
@@ -171,7 +187,7 @@ Keyboard and gamepad bindings are configurable through the launcher and `control
 
 ## Known Limitations
 
-- **Clean-host Windows installation acceptance is still pending** (only isolated package dependency checks have run on the development PC).
+- **Clean-host Windows acceptance remains pending:** Interactive NUP installation through `xc3-launcher.exe` and launching the installed game were completed successfully on the development system (`153` verified objects, `30,776` validated shaders); independent clean-host Windows testing is still open.
 - **Full campaign and DLC playthrough compatibility** has not yet been tested end-to-end.
 - **AMD and Intel GPUs** and **Bluetooth controllers** are not yet validated.
 - **Performance parity across all scenes** (including heavy cutscenes and optional LLVM PGO promotion) remains under active work.
@@ -212,6 +228,16 @@ For full dependency attributions, commit pins, and license notices, see [CREDITS
 Project Ouroboros first-party source code is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE).
 
 Third-party libraries, upstream components, and runtime notices retain their respective licenses and copyright notices. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.
+
+---
+
+## ☕ Buy Me a Coffee
+
+If you enjoy Project Ouroboros and would like to support its continued development, consider buying me a coffee!
+
+Donations are entirely voluntary. There are no paywalls, exclusive features, or early-access builds. The project remains free for everyone.
+
+Thank you for your support!
 
 ---
 

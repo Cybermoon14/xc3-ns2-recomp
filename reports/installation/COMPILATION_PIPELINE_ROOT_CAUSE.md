@@ -2,7 +2,7 @@
 
 ## 1. Audited Release Package & Environment Identity
 
-- **Audited Package:** `C:\Users\User\Downloads\xc3-ns2-recomp-v0.1.0-preview-windows-x64 (3).zip`
+- **Audited Package:** `xc3-ns2-recomp-v0.1.0-preview-windows-x64 (3).zip`
 - **Package Size / Digest:** `318,813,229` bytes, SHA-256 `85c180153244a3fb566a5975941d61cad4754e3cbe32f61286490d0d33c82b4f`
 - **Audited Public Commit (`BUILD_INFO.json`):** `7f5f4b4207495fd09db73352e630fbc63ee4717d` (`https://github.com/Cybermoon14/xc3-ns2-recomp`)
 - **Host Target Context:** Windows x64 (`pt-BR` display locale), Intel i5-10400 (6C/12T), `15.9 GiB` physical RAM, NVIDIA GeForce RTX 3060, VS 2022 BuildTools MSVC `14.44.35207` (without host `rc.exe` / Windows SDK Kits binaries), user destination `M:\Nova pasta`.
