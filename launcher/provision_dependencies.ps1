@@ -25,6 +25,12 @@ $PinnedNsoCommit = "3a3253024d68035a188cae7f6b7edd92df08d1c0"
 $WinSdkVersion = "10.0.26100.4948"
 $WinSdkDirVer = "10.0.26100.0"
 
+# SHA-512 from the official NuGet Catalog for the exact package versions.
+$WinSdkPackages = @(
+    @{ Id = "microsoft.windows.sdk.cpp"; Sha512 = "PbnzL68PzX8PGDkRg5/46tGtMwXBA+BKghv2GMxH2wbwSYJZ4SWtV6RfRbvqNoiaX/nB/OUEFTQ67BiU3Vleog==" }
+    @{ Id = "microsoft.windows.sdk.cpp.x64"; Sha512 = "tSyzhsszy1LkUnBYGD8P0vITIyE22MDv9dz7YaU61Bhjgr/HjXJqOVfnSJ4gWrWKUOUoLd+v7TFBcvgc8Xv2fw==" }
+)
+
 # Official Microsoft VS 2022 channel VSIX payloads for MSVC 14.44 CRT headers, x64 libs, and linker (SHA-256 pinned)
 $MsvcVsixPkgs = @(
     @{
@@ -54,6 +60,7 @@ $SpirvPkg = @{
 }
 $GlslangPkg = @{
     Name = "glslang-16.7.0-windows-x86_64-release.zip"
+    Sha  = "33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1"
     Url  = "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip"
 }
 $MsysMediaPkgs = @(
@@ -63,6 +70,8 @@ $MsysMediaPkgs = @(
     @{ Id="libwinpthread"; Name="mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r777.g38da246f8-1-any.pkg.tar.zst"; Sha="742c7fedbc9b519dca35186e19bd657ff5204b2b76f135bdcb9de1387ab0f146" }
 )
 $FfmpegUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-08-12-40/ffmpeg-N-129650-g2b5f17425f-win64-gpl-shared.zip"
+
+$FfmpegSha = "933c1e648b7f8d45774fdee775e1e7bb527003bcd93b2d638160fcee21a92b4c"
 
 function Find-Exe([string[]]$Candidates) {
     foreach ($item in $Candidates) {
@@ -80,38 +89,79 @@ function Find-Exe([string[]]$Candidates) {
     return $null
 }
 
-function Download-Checked([string]$Url, [string]$Dest, [string]$ExpectedSha256 = "", [string]$ExpectedSha512Base64 = "") {
-    New-Item -ItemType Directory -Path (Split-Path -Parent $Dest) -Force | Out-Null
-    if (Test-Path -LiteralPath $Dest -PathType Leaf) {
-        $ok = $true
-        if ($ExpectedSha256) { $ok = ((Get-FileHash -LiteralPath $Dest -Algorithm SHA256).Hash -ieq $ExpectedSha256) }
-        if ($ok) { return }
-        Remove-Item -LiteralPath $Dest -Force
-    }
-    $part = "$Dest.part"
-    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-    Write-Host "[provision] Downloading $Url ..."
-    & curl.exe --fail --silent --show-error --location --retry 3 --connect-timeout 25 -o $part $Url
-    if ($LASTEXITCODE -ne 0) { throw "Download failed for $Url (curl exit $LASTEXITCODE)." }
-    if ($ExpectedSha256) {
-        $got = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($got -ne $ExpectedSha256.ToLowerInvariant()) {
-            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-            throw "SHA-256 mismatch for $(Split-Path -Leaf $Dest): expected $ExpectedSha256, got $got."
-        }
-    }
-    if ($ExpectedSha512Base64) {
-        $sha = [System.Security.Cryptography.SHA512]::Create()
+function Test-DownloadHash([string]$Path, [string]$Sha256, [string]$Sha512) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $alg = if ($Sha256) { [System.Security.Cryptography.SHA256]::Create() } else { [System.Security.Cryptography.SHA512]::Create() }
+    try {
+        $stream = [IO.File]::OpenRead($Path)
         try {
-            $fs = [IO.File]::OpenRead($part)
-            try { $got512 = [Convert]::ToBase64String($sha.ComputeHash($fs)) } finally { $fs.Dispose() }
-        } finally { $sha.Dispose() }
-        if ($got512 -ne $ExpectedSha512Base64.Trim()) {
-            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-            throw "SHA-512 mismatch for $(Split-Path -Leaf $Dest)."
+            $digestBytes = $alg.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
         }
+    } finally {
+        $alg.Dispose()
     }
-    Move-Item -LiteralPath $part -Destination $Dest -Force
+    if ($Sha256) {
+        return (([BitConverter]::ToString($digestBytes)).Replace("-", "").ToLowerInvariant() -ceq $Sha256.ToLowerInvariant())
+    }
+    return ([Convert]::ToBase64String($digestBytes) -ceq $Sha512)
+}
+
+function Download-Checked(
+    [string[]]$Url, [string]$Dest, [string]$ExpectedSha256 = "", [string]$ExpectedSha512Base64 = ""
+) {
+    $name = Split-Path -Leaf $Dest
+    if (($ExpectedSha256 -and $ExpectedSha256 -notmatch '^[0-9a-f]{64}$') -or
+        ($ExpectedSha512Base64 -and $ExpectedSha512Base64 -notmatch '^[A-Za-z0-9+/]{86}==$') -or
+        ([bool]$ExpectedSha256 -eq [bool]$ExpectedSha512Base64) -or !$Url) {
+        throw "Invalid dependency manifest for $name. Extract the complete verified preview and retry."
+    }
+    if (Test-DownloadHash $Dest $ExpectedSha256 $ExpectedSha512Base64) { return }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Dest) -Force | Out-Null
+    $part = "$Dest.$([Guid]::NewGuid().ToString('N')).part"
+    $failures = @()
+    try {
+        foreach ($source in $Url) {
+            Write-Host "[provision] Downloading $name from $source"
+            $http = & curl.exe --fail --silent --location --retry 2 --connect-timeout 20 --max-time 600 --output $part --write-out "%{http_code}" $source 2>$null
+            $exitCode = $LASTEXITCODE
+            $status = if ($null -eq $http) { "" } else { ($http | Out-String).Trim() }
+            if ($exitCode -ne 0 -or $status -notmatch '^2[0-9][0-9]$') {
+                if (!$status -or $status -eq "000") { $status = "unavailable" }
+                $failures += "$source (HTTP $status, curl exit $exitCode)"
+                continue
+            }
+            if (!(Test-DownloadHash $part $ExpectedSha256 $ExpectedSha512Base64)) {
+                $failures += "$source (HTTP $status, pinned package checksum mismatch)"
+                continue
+            }
+            Move-Item -LiteralPath $part -Destination $Dest -Force
+            return
+        }
+    } finally {
+        if (Test-Path -LiteralPath $part -PathType Leaf) { Remove-Item -LiteralPath $part -Force }
+    }
+    throw "Dependency download failed for $name. $($failures -join ' | '). Check access to the listed official endpoint or install the matching official dependency locally, then retry."
+}
+
+function Test-RequiredFiles([string]$Root, [string[]]$Names) {
+    if (!$Root) { return $false }
+    foreach ($name in $Names) {
+        if (!(Test-Path -LiteralPath (Join-Path $Root $name) -PathType Leaf)) { return $false }
+    }
+    return $true
+}
+
+function Test-SdkLayout([string]$Include, [string]$Library, [string]$Bin) {
+    return ((Test-RequiredFiles $Include @("um/Windows.h", "shared/winapifamily.h", "ucrt/corecrt.h")) -and
+        (Test-RequiredFiles $Library @("um/x64/kernel32.lib", "ucrt/x64/ucrt.lib")) -and
+        (Test-RequiredFiles $Bin @("rc.exe", "mt.exe")))
+}
+
+function Test-MsvcLayout([string]$Root) {
+    return (Test-RequiredFiles $Root @("include/vcruntime.h", "include/yvals_core.h",
+        "lib/x64/libcmt.lib", "lib/x64/msvcprt.lib", "bin/Hostx64/x64/link.exe"))
 }
 
 function Find-MsvcRoot([string]$Root) {
@@ -122,10 +172,10 @@ function Find-MsvcRoot([string]$Root) {
         if ($vsInstall) {
             $versionFile = Join-Path $vsInstall "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
             if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
-                $vcVer = (Get-Content -LiteralPath $versionFile -Raw).Trim()
-                $candidateMsvc = Join-Path $vsInstall "VC/Tools/MSVC/$vcVer"
-                if ((Test-Path -LiteralPath (Join-Path $candidateMsvc "include/vcruntime.h") -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $candidateMsvc "lib/x64/libcmt.lib") -PathType Leaf)) {
+                $vcRaw = Get-Content -LiteralPath $versionFile -Raw
+                $vcVer = if ($null -eq $vcRaw) { "" } else { ($vcRaw | Out-String).Trim() }
+                $candidateMsvc = if ($vcVer) { Join-Path $vsInstall "VC/Tools/MSVC/$vcVer" } else { $null }
+                if ($candidateMsvc -and (Test-MsvcLayout $candidateMsvc)) {
                     return (Resolve-Path -LiteralPath $candidateMsvc).Path
                 }
             }
@@ -136,9 +186,7 @@ function Find-MsvcRoot([string]$Root) {
         $vcBase = Join-Path $Root "msvc/Contents/VC/Tools/MSVC"
         if (Test-Path -LiteralPath $vcBase -PathType Container) {
             $dir = Get-ChildItem -LiteralPath $vcBase -Directory | Sort-Object Name -Descending | Where-Object {
-                (Test-Path -LiteralPath (Join-Path $_.FullName "include/vcruntime.h") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $_.FullName "lib/x64/libcmt.lib") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $_.FullName "bin/Hostx64/x64/link.exe") -PathType Leaf)
+                Test-MsvcLayout $_.FullName
             } | Select-Object -First 1
             if ($dir) { return $dir.FullName }
         }
@@ -183,8 +231,7 @@ function Detect-HostTools([string]$Root) {
             Where-Object { $_.Name -match "^10\.0\.\d+\.\d+$" } |
             Sort-Object { [version]$_.Name } -Descending |
             Where-Object {
-                (Test-Path -LiteralPath (Join-Path $sdkRoot "Include/$($_.Name)/um/Windows.h") -PathType Leaf) -and
-                (Test-Path -LiteralPath (Join-Path $sdkRoot "Lib/$($_.Name)/um/x64/kernel32.lib") -PathType Leaf)
+                Test-SdkLayout (Join-Path $sdkRoot "Include/$($_.Name)") (Join-Path $sdkRoot "Lib/$($_.Name)") (Join-Path $sdkRoot "bin/$($_.Name)/x64")
             } |
             Select-Object -First 1 -ExpandProperty Name
         if ($sdkVer) {
@@ -197,8 +244,7 @@ function Detect-HostTools([string]$Root) {
         $nuInc = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp/c/Include/$WinSdkDirVer"
         $nuLib = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp.x64/c"
         $nuBin = Join-Path $Root "winsdk/microsoft.windows.sdk.cpp/c/bin/$WinSdkDirVer/x64"
-        if ((Test-Path -LiteralPath (Join-Path $nuInc "um/Windows.h") -PathType Leaf) -and
-            (Test-Path -LiteralPath (Join-Path $nuLib "um/x64/kernel32.lib") -PathType Leaf)) {
+        if (Test-SdkLayout $nuInc $nuLib $nuBin) {
             $sdkInclude = (Resolve-Path -LiteralPath $nuInc).Path
             $sdkLibrary = (Resolve-Path -LiteralPath $nuLib).Path
             $sdkBin = (Resolve-Path -LiteralPath $nuBin).Path
@@ -315,7 +361,8 @@ function Detect-HostTools([string]$Root) {
 
 function Ensure-PinnedCheckout([string]$Url, [string]$Commit, [string]$Dest, [bool]$Submodules) {
     if (Test-Path -LiteralPath (Join-Path $Dest ".git")) {
-        $head = (& git -C $Dest rev-parse HEAD 2>$null).Trim()
+        $rawHead = & git -C $Dest rev-parse HEAD 2>$null
+        $head = if ($null -eq $rawHead) { "" } else { ($rawHead | Out-String).Trim() }
         if ($head -eq $Commit) {
             Write-Host "[provision] Verified existing checkout at $Dest ($Commit)"
             return
@@ -336,29 +383,40 @@ function Ensure-PinnedCheckout([string]$Url, [string]$Commit, [string]$Dest, [bo
 
 function Provision-WinSdk([string]$Root) {
     $sdkDir = Join-Path $Root "winsdk"
-    $incCheck = Join-Path $sdkDir "microsoft.windows.sdk.cpp/c/Include/$WinSdkDirVer/um/Windows.h"
-    $libCheck = Join-Path $sdkDir "microsoft.windows.sdk.cpp.x64/c/um/x64/kernel32.lib"
-    if ((Test-Path -LiteralPath $incCheck -PathType Leaf) -and (Test-Path -LiteralPath $libCheck -PathType Leaf)) {
-        Write-Host "[provision] Verified provisioned Windows SDK $WinSdkDirVer."
-        return
+    $required = @{
+        "microsoft.windows.sdk.cpp" = @("c/Include/$WinSdkDirVer/um/Windows.h",
+            "c/Include/$WinSdkDirVer/shared/winapifamily.h", "c/Include/$WinSdkDirVer/ucrt/corecrt.h",
+            "c/bin/$WinSdkDirVer/x64/rc.exe", "c/bin/$WinSdkDirVer/x64/mt.exe")
+        "microsoft.windows.sdk.cpp.x64" = @("c/um/x64/kernel32.lib", "c/ucrt/x64/ucrt.lib")
     }
-    New-Item -ItemType Directory -Path $sdkDir -Force | Out-Null
-    foreach ($pkg in @("microsoft.windows.sdk.cpp", "microsoft.windows.sdk.cpp.x64")) {
-        $nupkg = Join-Path $sdkDir "$pkg.$WinSdkVersion.zip"
-        $url = "https://api.nuget.org/v3-flatcontainer/$pkg/$WinSdkVersion/$pkg.$WinSdkVersion.nupkg"
-        $sha512Url = "$url.sha512"
-        $sha512 = (& curl.exe -fsSL --retry 3 --connect-timeout 20 $sha512Url).Trim()
-        if ($LASTEXITCODE -ne 0 -or !$sha512) { throw "Could not fetch official NuGet SHA-512 for $pkg." }
-        Download-Checked -Url $url -Dest $nupkg -ExpectedSha512Base64 $sha512
-        $target = Join-Path $sdkDir $pkg
-        New-Item -ItemType Directory -Path $target -Force | Out-Null
-        Write-Host "[provision] Extracting official $pkg ($WinSdkVersion)..."
-        & tar.exe -xf $nupkg -C $target
-        if ($LASTEXITCODE -ne 0) { throw "Failed extracting $pkg." }
-        Remove-Item -LiteralPath $nupkg -Force -ErrorAction SilentlyContinue
-    }
-    if (!(Test-Path -LiteralPath $incCheck -PathType Leaf) -or !(Test-Path -LiteralPath $libCheck -PathType Leaf)) {
-        throw "Provisioned Windows SDK layout incomplete after extraction."
+    foreach ($package in $WinSdkPackages) {
+        $id = $package.Id
+        $target = Join-Path $sdkDir $id
+        if (Test-RequiredFiles $target $required[$id]) {
+            Write-Host "[provision] Reusing verified $id ($WinSdkVersion)."
+            continue
+        }
+        $name = "$id.$WinSdkVersion.nupkg"
+        $archive = Join-Path $sdkDir $name
+        $urls = @("https://api.nuget.org/v3-flatcontainer/$id/$WinSdkVersion/$name",
+                  "https://globalcdn.nuget.org/packages/$name")
+        Download-Checked -Url $urls -Dest $archive -ExpectedSha512Base64 $package.Sha512
+        $scratch = Join-Path $sdkDir ".$id-extract-$([Guid]::NewGuid().ToString('N'))"
+        try {
+            New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+            Write-Host "[provision] Extracting verified $id ($WinSdkVersion)."
+            & tar.exe -xf $archive -C $scratch
+            if ($LASTEXITCODE -ne 0 -or !(Test-RequiredFiles $scratch $required[$id])) {
+                throw "Invalid $id package layout. Check the official SDK package and retry. The previous dependency is still in place."
+            }
+            if (Test-Path -LiteralPath $target) {
+                Move-Item -LiteralPath $target -Destination "$target.incomplete-$([Guid]::NewGuid().ToString('N'))"
+            }
+            Move-Item -LiteralPath $scratch -Destination $target
+            Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+        } finally {
+            if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 }
 
@@ -393,7 +451,7 @@ function Provision-SpirvTools([string]$Root) {
         return $valExe
     }
     $archive = Join-Path $dir $SpirvPkg.Name
-    Download-Checked -Url $SpirvPkg.Url -Dest $archive -ExpectedSha256 $SpirvPkg.Sha
+    Download-Checked -Url @($SpirvPkg.Url, "https://repo.msys2.org/mingw/ucrt64/$($SpirvPkg.Name)") -Dest $archive -ExpectedSha256 $SpirvPkg.Sha
     & tar.exe -xmf $archive -C $dir ucrt64/bin/spirv-val.exe ucrt64/bin/spirv-dis.exe ucrt64/bin/libSPIRV-Tools.dll ucrt64/bin/libSPIRV-Tools-shared.dll
     if ($LASTEXITCODE -ne 0) { throw "Failed extracting SPIRV-Tools archive." }
     Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
@@ -406,7 +464,7 @@ function Provision-Glslang([string]$Root) {
     $exe = Join-Path $dir "bin/glslangValidator.exe"
     if (Test-Path -LiteralPath $exe -PathType Leaf) { return (Resolve-Path -LiteralPath $exe).Path }
     $archive = Join-Path $dir $GlslangPkg.Name
-    Download-Checked -Url $GlslangPkg.Url -Dest $archive
+    Download-Checked -Url $GlslangPkg.Url -Dest $archive -ExpectedSha256 $GlslangPkg.Sha
     New-Item -ItemType Directory -Path (Join-Path $dir "bin") -Force | Out-Null
     & tar.exe -xf $archive -C $dir "bin/glslang.exe"
     if ($LASTEXITCODE -ne 0) { throw "Failed extracting glslang.exe." }
@@ -430,7 +488,7 @@ function Provision-MediaKit([string]$Root) {
         New-Item -ItemType Directory -Path (Join-Path $mediaDir $sub) -Force | Out-Null
     }
     $ffZip = Join-Path $mediaDir "downloads/ffmpeg-win64-gpl-shared.zip"
-    Download-Checked -Url $FfmpegUrl -Dest $ffZip
+    Download-Checked -Url $FfmpegUrl -Dest $ffZip -ExpectedSha256 $FfmpegSha
     $ffUnpack = Join-Path $mediaDir "downloads/ffmpeg-unpack"
     if (Test-Path -LiteralPath $ffUnpack) { Remove-Item -LiteralPath $ffUnpack -Recurse -Force }
     New-Item -ItemType Directory -Path $ffUnpack -Force | Out-Null
@@ -455,7 +513,8 @@ function Provision-MediaKit([string]$Root) {
     New-Item -ItemType Directory -Path $msysStage -Force | Out-Null
     foreach ($pkg in $MsysMediaPkgs) {
         $arch = Join-Path $msysStage $pkg.Name
-        Download-Checked -Url "https://mirror.msys2.org/mingw/ucrt64/$($pkg.Name)" -Dest $arch -ExpectedSha256 $pkg.Sha
+        Download-Checked -Url @("https://mirror.msys2.org/mingw/ucrt64/$($pkg.Name)",
+            "https://repo.msys2.org/mingw/ucrt64/$($pkg.Name)") -Dest $arch -ExpectedSha256 $pkg.Sha
         & tar.exe -xmf $arch -C $msysStage ucrt64
         if ($LASTEXITCODE -ne 0) { throw "Failed extracting $($pkg.Name)." }
         Remove-Item -LiteralPath $arch -Force -ErrorAction SilentlyContinue
@@ -480,6 +539,16 @@ function Provision-MediaKit([string]$Root) {
     return $mediaDir
 }
 
+function Confirm-ToolchainDescriptor([string]$Python, [string]$Descriptor) {
+    $worker = Join-Path $PSScriptRoot "backend.py"
+    $result = @(& $Python -I -B -X utf8 $worker verify-toolchain $Descriptor 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "Toolchain validation failed: $($result -join ' ')" }
+    $last = $result | Select-Object -Last 1
+    if (!$last -or !(ConvertFrom-Json -InputObject ([string]$last)).ready) {
+        throw "Toolchain validation did not return a readiness receipt."
+    }
+}
+
 $detected = Detect-HostTools -Root $DepsRoot
 
 # Only list genuinely missing system tools (when bundled portable toolchain is present, this list is EMPTY!)
@@ -502,7 +571,7 @@ if (!$detected.msvc_root) {
 if (!$detected.sdk_include) {
     $provisionable += [ordered]@{
         id="winsdk"; name="Microsoft Windows SDK C++ 10.0.26100 (Official NuGet)"
-        size_mib=65; source="https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/ (Microsoft License Terms — downloaded on consent)"
+        size_mib=200; source="https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.4948 (Microsoft License Terms — downloaded on consent)"
         requires_network=$true
     }
 }
@@ -520,17 +589,21 @@ if (!$detected.translator_ready) { $provisionable += [ordered]@{ id="translator"
 $totalDownloadMiB = 0
 foreach ($p in $provisionable) { $totalDownloadMiB += [int]$p["size_mib"] }
 
-# Check whether an existing toolchain.local.json is still valid (reuses M:\Nova pasta\_toolchain without touching it!)
+# The same validator gates discovery, reuse, and the final provisioning receipt.
 $existingToolchainValid = $false
-if ($detected.toolchain_json -and (Test-Path -LiteralPath $detected.toolchain_json -PathType Leaf)) {
+$descriptorError = $null
+if ($detected.toolchain_json -and $detected.python) {
     try {
-        $tcObj = Get-Content -LiteralPath $detected.toolchain_json -Raw -Encoding UTF8 | ConvertFrom-Json
-        $allExist = $true
-        foreach ($prop in $tcObj.paths.PSObject.Properties) {
-            if (!(Test-Path -LiteralPath $prop.Value)) { $allExist = $false; break }
-        }
-        $existingToolchainValid = $allExist
-    } catch { $existingToolchainValid = $false }
+        Confirm-ToolchainDescriptor $detected.python $detected.toolchain_json
+        $existingToolchainValid = $true
+    } catch {
+        $descriptorError = $_.Exception.Message
+    }
+}
+if ($existingToolchainValid) {
+    $missingSystem = @()
+    $provisionable = @()
+    $totalDownloadMiB = 0
 }
 
 if ($CheckOnly) {
@@ -545,9 +618,10 @@ if ($CheckOnly) {
         estimated_download_mib = $totalDownloadMiB
         missing = @($missingSystem + ($provisionable | ForEach-Object { $_.id }))
         detected = $detected
+        descriptor_error = $descriptorError
         official_sources = [ordered]@{
             msvc_crt = "https://download.visualstudio.microsoft.com/"
-            winsdk = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/"
+            winsdk = "https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP/10.0.26100.4948"
         }
     }
     if ($Json) {
@@ -570,6 +644,11 @@ if ($CheckOnly) {
 
 if (!$DepsRoot) {
     throw "Specify -DepsRoot <directory> to provision dependencies, or pass -CheckOnly to inspect installed tools."
+}
+$descOut = [IO.Path]::GetFullPath($(if ($OutputDescriptor) { $OutputDescriptor } else { Join-Path $DepsRoot "toolchain.local.json" }))
+if ($existingToolchainValid -and $descOut -ieq $detected.toolchain_json) {
+    Write-Host "[provision] Preserving existing verified toolchain descriptor: $descOut"
+    exit 0
 }
 if ($missingSystem.Count -gt 0) {
     throw "Missing required host system prerequisites: $($missingSystem -join ', ')."
@@ -668,12 +747,8 @@ if ($detected.translator_path) {
 
 Write-Host "[PROV 8/8] Writing verified toolchain descriptor..."
 $detectedAfter = Detect-HostTools -Root $DepsRoot
-$descOut = if ($OutputDescriptor) { $OutputDescriptor } else { Join-Path $DepsRoot "toolchain.local.json" }
-
-# Preserve an existing valid toolchain.local.json unless OutputDescriptor explicitly differs or is missing
-if ((Test-Path -LiteralPath $descOut -PathType Leaf) -and $existingToolchainValid -and !$OutputDescriptor) {
-    Write-Host "[provision] Preserving existing verified toolchain descriptor: $descOut"
-} else {
+$candidate = "$descOut.$([Guid]::NewGuid().ToString('N')).tmp"
+try {
     $cfgArgs = @{
         Lifter        = $lifterDir
         Nxrt          = $nxrtDir
@@ -688,8 +763,7 @@ if ((Test-Path -LiteralPath $descOut -PathType Leaf) -and $existingToolchainVali
         CMakeExe      = $detectedAfter.cmake
         NinjaExe      = $detectedAfter.ninja
         NasmExe       = $detectedAfter.nasm
-        Output        = $descOut
-        Force         = $true
+        Output        = $candidate
     }
     if ($detectedAfter.git)     { $cfgArgs["GitExe"]     = $detectedAfter.git }
     if ($glslangExe)            { $cfgArgs["GlslangExe"] = $glslangExe }
@@ -701,6 +775,14 @@ if ((Test-Path -LiteralPath $descOut -PathType Leaf) -and $existingToolchainVali
     }
     & (Join-Path $RepoRoot "launcher/configure_toolchain.ps1") @cfgArgs
     if ($LASTEXITCODE -ne 0) { throw "configure_toolchain.ps1 failed (exit $LASTEXITCODE)." }
+    Confirm-ToolchainDescriptor $detectedAfter.python $candidate
+    if (Test-Path -LiteralPath $descOut -PathType Leaf) {
+        [IO.File]::Replace($candidate, $descOut, "$descOut.previous-$([Guid]::NewGuid().ToString('N'))")
+    } else {
+        Move-Item -LiteralPath $candidate -Destination $descOut
+    }
+} finally {
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { Remove-Item -LiteralPath $candidate -Force }
 }
 
 Write-Host "`n[provision] COMPLETE! Toolchain descriptor ready: $descOut"

@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +18,7 @@ sys.path.insert(0, str(ROOT / "launcher"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import backend
+import clean_install
 import win_process
 
 
@@ -157,10 +161,164 @@ class WindowsLocaleCompatibilityTests(unittest.TestCase):
         cs = (ROOT / "launcher/InstallationFlow.cs").read_text(encoding="utf-8")
         self.assertIn("Process Enumeration Failure", cs)
         self.assertIn("Encoding / Decoding Error", cs)
+        self.assertIn("Dependency Download Error", cs)
+        self.assertIn("Toolchain Validation Error", cs)
         self.assertIn("Unsupported Python Version", cs)
         self.assertIn("Missing Python", cs)
         self.assertIn("traceback (most recent call last)", cs)
         self.assertNotIn('if (lower.Contains("python"))', cs)
+
+
+class ProvisioningAndPortablePythonTests(unittest.TestCase):
+    @staticmethod
+    def _ps_exe():
+        return os.path.join(
+            os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        )
+
+    @classmethod
+    def _run_download_checked(cls, urls, dest, sha256="", sha512=""):
+        ps_script = str(ROOT / "launcher/provision_dependencies.ps1")
+        # Load only Download-Checked / Test-DownloadHash without running script body
+        runner = f"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('{ps_script.replace("'", "''")}', [ref]$tokens, [ref]$errs)
+foreach ($fn in $ast.EndBlock.Statements | Where-Object {{ $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in @('Test-DownloadHash','Download-Checked') }}) {{
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+}}
+Download-Checked -Url @({', '.join("'" + u + "'" for u in urls)}) -Dest '{str(dest).replace("'", "''")}' -ExpectedSha256 '{sha256}' -ExpectedSha512Base64 '{sha512}'
+"""
+        return subprocess.run(
+            [cls._ps_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", runner],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25
+        )
+
+    def test_11_download_checked_handles_http_404_empty_response_and_invalid_manifest(self):
+        payload = b"verified-official-sdk-payload"
+        payload_sha = hashlib.sha256(payload).hexdigest()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/valid.nupkg":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                elif self.path == "/empty":
+                    self.send_response(204)
+                    self.end_headers()
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                # 1. HTTP 404 reports name, URL, HTTP 404, and NEVER crashes with null-valued expression
+                r404 = self._run_download_checked(
+                    [f"http://127.0.0.1:{port}/missing.nupkg.sha512"],
+                    root / "missing.nupkg", sha256=payload_sha
+                )
+                self.assertNotEqual(r404.returncode, 0)
+                combined = r404.stdout + r404.stderr
+                self.assertIn("HTTP 404", combined)
+                self.assertIn("missing.nupkg", combined)
+                self.assertNotIn("null-valued expression", combined)
+
+                # 2. Invalid/empty manifest fails immediately before touching network
+                r_bad_man = self._run_download_checked(
+                    [f"http://127.0.0.1:{port}/valid.nupkg"],
+                    root / "bad.nupkg", sha256="not-a-valid-sha"
+                )
+                self.assertNotEqual(r_bad_man.returncode, 0)
+                self.assertIn("Invalid dependency manifest", r_bad_man.stdout + r_bad_man.stderr)
+
+                # 3. Empty/204 HTTP response fails checksum verification cleanly (never succeeds)
+                r_empty = self._run_download_checked(
+                    [f"http://127.0.0.1:{port}/empty"],
+                    root / "empty.nupkg", sha256=payload_sha
+                )
+                self.assertNotEqual(r_empty.returncode, 0)
+                self.assertFalse((root / "empty.nupkg").exists())
+
+                # 4. Unavailable connection (port 1 / closed) does not crash with null-valued expression
+                r_down = self._run_download_checked(
+                    ["http://127.0.0.1:9/unreachable.nupkg"],
+                    root / "down.nupkg", sha256=payload_sha
+                )
+                self.assertNotEqual(r_down.returncode, 0)
+                self.assertNotIn("null-valued expression", r_down.stdout + r_down.stderr)
+
+                # 5. Primary 404 falls back to valid secondary official URL & passes SHA-256!
+                r_ok = self._run_download_checked(
+                    [f"http://127.0.0.1:{port}/missing.nupkg", f"http://127.0.0.1:{port}/valid.nupkg"],
+                    root / "good.nupkg", sha256=payload_sha
+                )
+                self.assertEqual(r_ok.returncode, 0, msg=r_ok.stdout + r_ok.stderr)
+                self.assertEqual((root / "good.nupkg").read_bytes(), payload)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_12_nuget_winsdk_script_has_no_404_sha512_sidecar_probe(self):
+        ps = (ROOT / "launcher/provision_dependencies.ps1").read_text(encoding="utf-8")
+        self.assertNotIn(".sha512", ps)
+        self.assertIn("globalcdn.nuget.org/packages/", ps)
+        self.assertIn("microsoft.windows.sdk.cpp", ps)
+        self.assertIn("microsoft.windows.sdk.cpp.x64", ps)
+
+    def test_13_msvc_and_sdk_layout_validators_reject_incomplete_dirs(self):
+        ps_script = str(ROOT / "launcher/provision_dependencies.ps1")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sdk_inc = root / "sdk_inc"
+            sdk_lib = root / "sdk_lib"
+            sdk_bin = root / "sdk_bin"
+            msvc = root / "msvc"
+            for d in (sdk_inc / "um", sdk_inc / "shared", sdk_inc / "ucrt",
+                      sdk_lib / "um/x64", sdk_lib / "ucrt/x64", sdk_bin,
+                      msvc / "include", msvc / "lib/x64", msvc / "bin/Hostx64/x64"):
+                d.mkdir(parents=True, exist_ok=True)
+            # Only create partial files (directory exists, incomplete!)
+            (sdk_inc / "um/Windows.h").write_text("", encoding="utf-8")
+            (msvc / "include/vcruntime.h").write_text("", encoding="utf-8")
+            cmd = f"""
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('{ps_script.replace("'", "''")}', [ref]$tokens, [ref]$errs)
+foreach ($fn in $ast.EndBlock.Statements | Where-Object {{ $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in @('Test-RequiredFiles','Test-SdkLayout','Test-MsvcLayout') }}) {{
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+}}
+if (Test-SdkLayout '{sdk_inc}' '{sdk_lib}' '{sdk_bin}') {{ exit 10 }}
+if (Test-MsvcLayout '{msvc}') {{ exit 11 }}
+Write-Output 'PARTIAL_LAYOUT_REJECTED_OK'
+"""
+            r = subprocess.run([self._ps_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+                               capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, msg=r.stdout + r.stderr)
+            self.assertIn("PARTIAL_LAYOUT_REJECTED_OK", r.stdout)
+
+    def test_14_python_preflight_blocks_missing_module_or_wrong_lifter(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad_lifter = Path(td) / "bad_lifter"
+            (bad_lifter / "nxrecomp").mkdir(parents=True)
+            r = subprocess.run(
+                [sys.executable, "-I", "-B", str(ROOT / "tools/nxrecomp_bootstrap.py"), str(bad_lifter), "--preflight"],
+                capture_output=True, text=True, check=False
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("Python dependency preflight", r.stderr)
+
+            # Empty directory fails verify_python_toolchain clearly
+            with self.assertRaisesRegex(ValueError, "Python dependency preflight"):
+                clean_install.verify_python_toolchain({"Lifter": bad_lifter})
 
 
 if __name__ == "__main__":

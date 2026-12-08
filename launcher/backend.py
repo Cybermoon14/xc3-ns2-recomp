@@ -376,6 +376,12 @@ def clean_install(source,destination,toolchain,stop_after_link=False):
     return clean_install.install_from_source(source,destination,toolchain,sys.modules[__name__],stop_after_link)
 
 
+def verify_toolchain(descriptor):
+    import clean_install
+    tools = clean_install.verify_toolchain(descriptor.resolve(strict=True))
+    return {"ready": True, "components": sorted(tools)}
+
+
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--cancel",type=Path)
@@ -384,6 +390,7 @@ def main():
         "validate":("source",),"prepare":("source","destination"),
         "install":("source","destination","release","media","shaders"),
         "build-install":("source","destination","toolchain"),
+        "verify-toolchain":("toolchain",),
         "artwork":("installation","archive","encoder"),
         "saves":("installation","operation","selection"),
         "remove-artwork":("installation","profile"),
@@ -399,7 +406,7 @@ def main():
     ns=cli.parse_args()
     try:
         values={k:v for k,v in vars(ns).items() if k not in ("action","cancel")}
-        run={"validate":validate,"prepare":prepare,"install":install,"build-install":clean_install,"artwork":import_art,
+        run={"validate":validate,"prepare":prepare,"install":install,"build-install":clean_install,"verify-toolchain":verify_toolchain,"artwork":import_art,
              "saves":lambda root,op,selection:manage_saves(managed(root,MARKER),op,selection),
              "remove-artwork":lambda root,profile:remove_artwork(managed(root,MARKER),profile),
              "verify":check_installation,"repair":lambda root,release:check_installation(root,release,repair=True),

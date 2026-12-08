@@ -14,7 +14,7 @@ You only need:
 
 You do **not** need to manually install Python, .NET SDK, CMake, Ninja, NASM, Git, LLVM, PowerShell 7, or Vulkan SDK when using the downloadable Windows preview ZIP — all legally redistributable open-source tools are bundled under `toolchain\`.
 
-Only proprietary **Microsoft Windows SDK C++** (~65 MiB, official NuGet) and **Microsoft Visual C++ 14.44 CRT/Linker** (~77 MiB, official Visual Studio VSIX) are excluded from the ZIP due to Microsoft license restrictions. If not already present on your PC, the launcher requests your explicit consent and downloads them automatically into `<Destination>\_toolchain`.
+Only proprietary **Microsoft Windows SDK C++** (~200 MiB compressed, official NuGet) and **Microsoft Visual C++ 14.44 CRT/Linker** (~77 MiB, official Visual Studio VSIX) are excluded from the ZIP due to Microsoft license restrictions. If not already present on your PC, the launcher requests your explicit consent and downloads them automatically into `<Destination>\_toolchain`.
 
 ## Step-by-Step Setup
 

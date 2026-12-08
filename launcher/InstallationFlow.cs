@@ -262,6 +262,12 @@ public partial class MainWindow
     {
         var lower = (detail ?? "").ToLowerInvariant();
 
+        if (lower.Contains("dependency download failed") || lower.Contains("invalid dependency manifest") ||
+            lower.Contains("http 404") || lower.Contains("curl: (22)") || lower.Contains("returned error: 404"))
+            return new("Dependency Download Error", "Check the official dependency URL and HTTP status in the error details. Verify your connection or install the matching official dependency locally, then click Retry.");
+        if (lower.Contains("toolchain validation"))
+            return new("Toolchain Validation Error", "Review the named component in the diagnostics. Keep your data and verified dependencies, repair the affected component, then retry.");
+
         if (lower.Contains("python dependency preflight") || lower.Contains("modulenotfounderror"))
             return new("Missing Python Dependency", "Extract the complete updated preview ZIP into a launcher folder, then retry using the same game source and installation destination. Keep the existing _toolchain directory.");
 

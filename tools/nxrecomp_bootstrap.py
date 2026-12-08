@@ -9,7 +9,7 @@ import sys
 
 DEPENDENCIES = ("capstone", "lz4.block", "zstandard", "PIL.Image")
 WORKERS = ("build_inputs", "build_shaders", "m4_relocations", "stage_m4_content",
-           "prepare_controller_prompts")
+           "prepare_controller_prompts", "lift_sdk_extra_entries")
 
 
 def bind_lifter(root):

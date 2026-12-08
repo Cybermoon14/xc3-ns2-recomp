@@ -411,7 +411,7 @@ $manifestItems += [ordered]@{
     license = "Microsoft Software License Terms (proprietary)"
     redistribution = "external_official_download_with_consent"
     reason_not_bundled = "Microsoft Windows SDK headers and import libraries are not open-source redistributables."
-    estimated_download_mib = 65
+    estimated_download_mib = 200
     stage = "installation"
 }
 $manifestItems += [ordered]@{

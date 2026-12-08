@@ -224,12 +224,74 @@ def verify_python_toolchain(tools):
     print("Verified portable Python dependencies and pinned nxrecomp.", flush=True)
 
 
+def verify_toolchain(descriptor):
+    from backend import MEDIA
+    from lift_profile import tool_commit
+
+    tools = read_toolchain(descriptor)
+    requirements = {
+        "VcInclude": ("vcruntime.h", "yvals_core.h"),
+        "VcLibrary": ("libcmt.lib", "msvcprt.lib"),
+        "SdkInclude": ("um/Windows.h", "shared/winapifamily.h", "ucrt/corecrt.h"),
+        "SdkLibrary": ("um/x64/kernel32.lib", "ucrt/x64/ucrt.lib"),
+        "Nxrt": ("third_party/fefw-recomp/runtime/CMakeLists.txt",),
+        "NsoReader": ("nso.py",),
+        "Graphics": tuple(f"{component}/.verified-archive" for component in
+                          ("sdl3", "imgui", "vma", "zstd", "vulkan_headers", "volk")),
+        "Media": (*[f"bin/{name}" for name in MEDIA],
+                  "lib/avcodec.lib", "lib/avutil.lib", "lib/swresample.lib",
+                  "lib/vpx.lib", "lib/vorbis.lib", "lib/ogg.lib",
+                  "include/libavcodec/avcodec.h", "include/libavutil/avutil.h",
+                  "include/libswresample/swresample.h", "include/vpx/vpx_codec.h",
+                  "include/vorbis/codec.h", "include/ogg/ogg.h"),
+    }
+    for component, names in requirements.items():
+        for name in names:
+            if not (tools[component] / name).is_file():
+                raise ValueError(f"Toolchain validation: {component} is missing {name}.")
+    for component, expected in (("Nxrt", "8f73e6044b2832d6418ec7a3a1552434c9d80c08"),
+                                ("NsoReader", "3a3253024d68035a188cae7f6b7edd92df08d1c0")):
+        try:
+            actual = tool_commit(tools[component], tools.get("Git", "git"))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Toolchain validation: {component}: {exc}") from exc
+        if actual != expected:
+            raise ValueError(f"Toolchain validation: {component} requires revision {expected}.")
+    env = native_environment(tools)
+    for name in ("rc.exe", "mt.exe"):
+        if "SdkBin" in tools:
+            found = (tools["SdkBin"] / name).is_file()
+        else:
+            found = shutil.which(name, path=env["PATH"])
+        if not found:
+            raise ValueError(f"Toolchain validation: Windows SDK is missing {name}.")
+    for component in ("ClangCl", "CMake", "Ninja", "Nasm", "Validator", "Glslang", "Translator"):
+        if component not in tools:
+            continue
+        translator = component == "Translator"
+        command = [tools[component], "--help" if translator else "--version"]
+        try:
+            result = subprocess.run(command, env=env, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Toolchain validation: {component} could not execute: {exc}") from exc
+        combined = (result.stdout or "") + (result.stderr or "")
+        if translator:
+            ok = result.returncode in (0, 2) and "usage: spirv_harness" in combined
+        else:
+            ok = result.returncode == 0 and bool(combined.strip())
+        if not ok:
+            detail = ((result.stderr or "") or (result.stdout or "")).strip()
+            raise ValueError(f"Toolchain validation: {component} could not run (exit {result.returncode}). {detail}")
+    verify_python_toolchain(tools)
+    return tools
+
+
 def install_from_source(source, dest, descriptor, backend, stop_after_link=False):
     source, dest, descriptor = source.resolve(), dest.resolve(), descriptor.resolve()
     if source.is_dir() and dest.is_relative_to(source):
         raise ValueError("Use an installation directory outside the original source.")
-    tools = read_toolchain(descriptor)
-    verify_python_toolchain(tools)
+    tools = verify_toolchain(descriptor)
     dest.mkdir(parents=True, exist_ok=True)
     with lock_directory(dest):
         return prepare_installation(source, dest, descriptor, tools, backend, stop_after_link)
@@ -256,8 +318,17 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                  "descriptor_sha256":backend.digest(descriptor)}
     if "source_toc_sha256" in info:
         fingerprint["source_toc_sha256"] = info["source_toc_sha256"]
-    if owner.is_file() and json.loads(owner.read_text(encoding="utf-8")) != fingerprint:
-        raise ValueError("The source or tool manifest changed since this installation was prepared.")
+    if owner.is_file():
+        previous = json.loads(owner.read_text(encoding="utf-8"))
+        if previous != fingerprint:
+            same_source = (
+                previous.get("source") == fingerprint.get("source")
+                and previous.get("kind") == fingerprint.get("kind")
+                and previous.get("source_toc_sha256") == fingerprint.get("source_toc_sha256")
+            )
+            if not same_source:
+                raise ValueError("The source or tool manifest changed since this installation was prepared.")
+            print("Updating portable toolchain manifest while preserving prepared game data and valid checkpoints.", flush=True)
     atomically_write_json(owner, fingerprint)
     print("[STAGE 2/6] Prepare Game Data", flush=True)
     inputs=dest/"game-input"
