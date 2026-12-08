@@ -17,6 +17,15 @@ $packages = @(
     @('vulkan_headers', 'Vulkan-Headers-vulkan-sdk-1.4.363.0.zip', 'https://codeload.github.com/KhronosGroup/Vulkan-Headers/zip/refs/tags/vulkan-sdk-1.4.363.0', 'f4be95220ff0ee0b1c620301ff4fe9ae48592d71f4c30f2d5c571351a153ae81'),
     @('volk', 'volk-vulkan-sdk-1.4.363.0.zip', 'https://codeload.github.com/zeux/volk/zip/refs/tags/vulkan-sdk-1.4.363.0', '889b90fdcbe9cee7b118339d640c6895b7be5c920d309c44b744692063275b3d')
 )
+function Test-Sha256([string]$Path, [string]$Expected) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $fs = [IO.File]::OpenRead($Path)
+        try { $bytes = $sha.ComputeHash($fs) } finally { $fs.Dispose() }
+    } finally { $sha.Dispose() }
+    return (([BitConverter]::ToString($bytes)).Replace("-", "").ToLowerInvariant() -ceq $Expected.ToLowerInvariant())
+}
 foreach ($entry in $packages) {
     $key,$filename,$url,$digest = $entry
     $archive = Join-Path $target $filename
@@ -24,20 +33,20 @@ foreach ($entry in $packages) {
     $old = Join-Path $existing $filename
     if (-not (Test-Path -LiteralPath $archive)) {
         if ($VerifyOnly) { throw "Missing pinned source archive: $filename" }
-        if ($bundled -and (Test-Path -LiteralPath $bundled -PathType Leaf) -and (Get-FileHash -LiteralPath $bundled).Hash -ieq $digest) {
+        if ($bundled -and (Test-Sha256 $bundled $digest)) {
             Copy-Item -LiteralPath $bundled -Destination $archive
-        } elseif ((Test-Path -LiteralPath $old -PathType Leaf) -and (Get-FileHash -LiteralPath $old).Hash -ieq $digest) {
+        } elseif ((Test-Path -LiteralPath $old -PathType Leaf) -and (Test-Sha256 $old $digest)) {
             Copy-Item -LiteralPath $old -Destination $archive
         } else {
             $partial = "$archive.part"
             & curl.exe -fsSL --retry 2 --max-time 60 --output $partial $url
-            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $partial).Hash -ine $digest) {
+            if ($LASTEXITCODE -ne 0 -or !(Test-Sha256 $partial $digest)) {
                 throw "Download or digest verification failed for $key"
             }
             Move-Item -LiteralPath $partial -Destination $archive
         }
     }
-    if ((Get-FileHash -LiteralPath $archive).Hash -ine $digest) { throw "Mismatched dependency $archive" }
+    if (!(Test-Sha256 $archive $digest)) { throw "Mismatched dependency $archive" }
     $source = Join-Path $target $key
     $receipt = Join-Path $source '.verified-archive'
     if (-not (Test-Path -LiteralPath $receipt) -or (Get-Content -Raw -LiteralPath $receipt).Trim() -ine $digest) {

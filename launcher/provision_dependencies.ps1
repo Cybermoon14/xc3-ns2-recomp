@@ -698,9 +698,9 @@ $gfxDir = Join-Path $DepsRoot "graphics"
 if ($detected.graphics_ready) {
     Write-Host "[provision] Reusing verified graphics sources at $gfxDir (0 MiB downloaded)."
 } else {
-    $m6Args = @("-Output", $gfxDir)
+    $m6Args = @{ Output = $gfxDir }
     if ($detected.graphics_bundled) {
-        $m6Args += @("-LocalCache", (Join-Path $BundledRoot "graphics"))
+        $m6Args["LocalCache"] = (Join-Path $BundledRoot "graphics")
         Write-Host "[provision] Extracting bundled SHA-256 verified graphics archives offline..."
     }
     & (Join-Path $RepoRoot "tools/prepare_m6_deps.ps1") @m6Args
