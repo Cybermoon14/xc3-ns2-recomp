@@ -517,8 +517,8 @@ if (!$detected.lifter_ready)     { $provisionable += [ordered]@{ id="lifter";   
 if (!$detected.nso_ready)        { $provisionable += [ordered]@{ id="nso_reader"; name="Pinned NSO reader (jmars125/xc3-recomp @ 3a325302)"; size_mib=5; source=$PinnedNsoRepo; requires_network=$true } }
 if (!$detected.translator_ready) { $provisionable += [ordered]@{ id="translator"; name="SURED Shader Translator (Ryubing @ a82350bb77)";  size_mib=45;  source="https://git.ryujinx.app/projects/Ryubing"; requires_network=$true } }
 
-$totalDownloadMiB = ($provisionable | Measure-Object -Property size_mib -Sum).Sum
-if ($null -eq $totalDownloadMiB) { $totalDownloadMiB = 0 }
+$totalDownloadMiB = 0
+foreach ($p in $provisionable) { $totalDownloadMiB += [int]$p["size_mib"] }
 
 # Check whether an existing toolchain.local.json is still valid (reuses M:\Nova pasta\_toolchain without touching it!)
 $existingToolchainValid = $false
