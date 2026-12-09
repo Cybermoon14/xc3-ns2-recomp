@@ -76,6 +76,16 @@ def make_zip(path, entries):
         archive.writestr("SHA256SUMS.txt", checks)
 
 
+class PackageOmissionTests(unittest.TestCase):
+    def test_only_the_pinned_cmake_store_test_certificate_can_be_omitted(self):
+        name, size, digest = package_qol.CMAKE_STORE_TEMPLATE
+        missing = {name.casefold(): (name, size, digest)}
+        self.assertEqual(package_qol.unsupported_removals(missing, {}), set())
+        for other in ((name, size, "0" * 64), ("toolchain/required.dat", size, digest)):
+            with self.subTest(name=other[0], digest=other[2]):
+                self.assertEqual(package_qol.unsupported_removals({other[0].casefold(): other}, {}), {other[0]})
+
+
 @unittest.skipUnless(sys.platform == "win32" and shutil.which("pwsh"), "Windows CNG and PowerShell required")
 class ProductionFormatTests(unittest.TestCase):
     @classmethod

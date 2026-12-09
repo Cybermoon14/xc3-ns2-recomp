@@ -11,6 +11,17 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qol_update as U
 
+# The released portable CMake included a public Visual Studio Store test certificate.
+CMAKE_STORE_TEMPLATE = (
+    "toolchain/cmake/share/cmake-3.31/Templates/Windows/Windows_TemporaryKey.pfx",
+    2560,
+    "a957fb8c8a3e3e7b1b8d2c58e97e02759b61cd7cbecca409c0763c8d6d9691f4",
+)
+
+
+def unsupported_removals(old, new):
+    return {old[key][0] for key in old.keys() - new.keys() if old[key] != CMAKE_STORE_TEMPLATE}
+
 
 def index(archive):
     indexed = U.zip_index(archive)
@@ -30,7 +41,7 @@ def author(old, full, incremental, output, expected_old):
         release_info = U.parse(candidate.read("BUILD_INFO.json"))
         old_files, new_files = index(baseline), index(candidate)
         changed = []
-        unsupported = set(old_files) - set(new_files)
+        unsupported = unsupported_removals(old_files, new_files)
         for key, (name, size, sha) in new_files.items():
             prior = old_files.get(key)
             if prior and prior[2] == sha and prior[0] == name:

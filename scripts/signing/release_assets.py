@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "launcher"))
 import qol_transaction as Tx
 import qol_update as U
-from package_qol import index
+from package_qol import index, unsupported_removals
 
 WORKER = "launcher/qol_update.py"
 FULL_NAME = "xc3-ns2-recomp-{tag}-windows-x64.zip"
@@ -159,7 +159,9 @@ def inspect_release(directory, baseline, baseline_sha, fingerprint):
         if embedded_keys((ROOT / WORKER).read_bytes()) != embedded_keys(archive.read(WORKER)):
             raise ValueError("Source and packaged trust maps differ.")
         old, new, patch = index(previous), index(archive), index(delta)
-        if old.keys() - new.keys():
+        if any(Path(name).suffix.casefold() in {".pk8", ".pfx", ".p12", ".pvk"} for name, _, _ in new.values()):
+            raise ValueError("The full portable ZIP contains a private key container.")
+        if unsupported_removals(old, new):
             raise ValueError("Released files would be removed by a schema 1 update.")
         base = [f"v{previous_version}"]
         records = [record for record in files["full"]["files"]]

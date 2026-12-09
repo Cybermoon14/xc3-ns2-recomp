@@ -10,6 +10,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qol_update as updates
+from package_qol import CMAKE_STORE_TEMPLATE
 
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
@@ -96,7 +97,18 @@ def package(release,export,archive,portable_toolchain=None,version="0.1.2-previe
     if portable_toolchain is not None:
         tc_src = portable_toolchain.resolve(strict=True)
         tc_dst = release / "toolchain"
-        shutil.copytree(tc_src, tc_dst, dirs_exist_ok=True)
+        template_path, template_size, template_sha256 = CMAKE_STORE_TEMPLATE
+        template = tc_src / Path(template_path).relative_to("toolchain")
+
+        def exclude_store_test_certificate(directory, names):
+            if Path(directory) != template.parent or template.name not in names:
+                return ()
+            with template.open("rb") as stream:
+                if template.stat().st_size != template_size or hashlib.file_digest(stream, "sha256").hexdigest() != template_sha256:
+                    raise ValueError("Unexpected CMake Windows Store test certificate identity.")
+            return (template.name,)
+
+        shutil.copytree(tc_src, tc_dst, dirs_exist_ok=True, ignore=exclude_store_test_certificate)
         deps_src = tc_dst / "DEPENDENCIES.json"
         if deps_src.is_file():
             shutil.move(str(deps_src), str(release / "DEPENDENCIES.json"))
@@ -112,7 +124,7 @@ def package(release,export,archive,portable_toolchain=None,version="0.1.2-previe
         pdb.unlink()
     for path in release.rglob("*"):
         if path.name.casefold() in {PRIVATE_HANDOFF,"xc3.exe","launcher.paths.json","launcher.user.json","boot.log","relr.tsv","toolchain.local.json","vcruntime.h","windows.h","kernel32.lib","libcmt.lib"} or path.suffix.lower() in {
-            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".pdb",".keys",".pk8",".7z"
+            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".pdb",".keys",".pk8",".pfx",".p12",".pvk",".7z"
         }:
             raise ValueError(f"Unexpected public package entry: {path.name}")
     head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"]).decode("utf-8",errors="replace").strip()
