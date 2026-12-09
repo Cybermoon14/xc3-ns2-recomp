@@ -73,6 +73,9 @@ The **v0.1.2-preview candidate** adds an Updates page and standard non-Steam sho
 | Multilingual launcher & F1 interface (5 languages) | **Implemented** | English (`en-US`) default; optional `zh-CN`, `ja-JP`, `pt-BR`, `es-ES` |
 | Full campaign & DLC playthrough compatibility | **Partial / Open** | Early chapters and tested areas verified; full campaign soak remains open |
 | Optional LLVM PGO optimized native variant | **Experimental** | Tooling included; matched benchmark acceptance pending |
+| Built-in mod support | **Implemented** | Manage compatible game mods directly through the dedicated Mods page in the launcher |
+| Integrated Smart Updater | **Implemented** | Signed incremental launcher updates, integrity verification, and automatic rollback |
+| Steam library integration | **Implemented** | Direct game launching, shortcut repair, and duplicate prevention |
 
 ---
 
