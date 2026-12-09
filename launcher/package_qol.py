@@ -6,7 +6,9 @@ import hashlib
 import json
 from pathlib import Path
 import zipfile
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qol_update as U
 
 
