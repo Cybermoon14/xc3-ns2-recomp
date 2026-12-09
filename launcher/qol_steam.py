@@ -100,7 +100,16 @@ def strings(fields, name):
 
 
 def own(fields):
-    return NAME in strings(fields, b"appname") and OPTIONS in strings(fields, b"launchoptions")
+    appnames = strings(fields, b"appname")
+    options = strings(fields, b"launchoptions")
+    exes = [item.strip('"').lower() for item in strings(fields, b"exe")]
+    has_launcher_exe = any(Path(item).name == "xc3-launcher.exe" for item in exes if item)
+    has_play_opt = any(opt == OPTIONS or "--steam-play" in opt or "--launch-game" in opt for opt in options)
+    if NAME in appnames and OPTIONS in options:
+        return True
+    if has_launcher_exe and (NAME in appnames or has_play_opt):
+        return True
+    return False
 
 
 def set_field(fields, entry):
@@ -113,14 +122,20 @@ def set_field(fields, entry):
         fields.append(entry)
 
 
+def _has_field(fields, name):
+    target = name.lower()
+    return any(field.key.lower() == target for field in fields)
+
+
 def requested(root):
     root = canonical(root)
-    exe = child(root, "xc3-launcher.exe")
+    exe = canonical(child(root, "xc3-launcher.exe"))
     if not exe.is_file():
         raise UpdateError("unsafe_destination")
-    icon = child(root, "assets/branding/ouroboros.ico")
+    icon_candidate = child(root, "assets/branding/ouroboros.ico")
+    icon = canonical(icon_candidate) if icon_candidate.is_file() else exe
     text = {b"AppName": NAME, b"Exe": f'"{exe}"', b"StartDir": f'"{root}"',
-            b"icon": str(icon if icon.is_file() else exe), b"LaunchOptions": OPTIONS}
+            b"icon": str(icon), b"LaunchOptions": OPTIONS}
     return text
 
 
@@ -140,17 +155,43 @@ def revise(data, values, mode):
         return encode(tree), "steam_removed"
     if existing:
         fields = existing[0].value
+        for name, value in values.items():
+            set_field(fields, Field(1, name, value.encode("utf-8") + b"\0"))
+        # Repair zero/invalid appid while keeping existing non-zero shortcut IDs (grid art / Steam Input).
+        appid_matches = [f for f in fields if f.key.lower() == b"appid"]
+        if not appid_matches or (appid_matches[0].wire == 2 and struct.unpack("<I", appid_matches[0].value)[0] == 0):
+            appid = (zlib.crc32((values[b"Exe"] + values[b"AppName"]).encode()) | 0x80000000) & 0xFFFFFFFF
+            set_field(fields, Field(2, b"appid", struct.pack("<I", appid)))
     else:
         used = {int(entry.key) for entry in entries}
         key = next(i for i in range(len(used) + 1) if i not in used)
-        appid = zlib.crc32((values[b"Exe"] + values[b"AppName"]).encode()) | 0x80000000
-        fields = [Field(2, b"appid", struct.pack("<I", appid)),
-                  Field(2, b"AllowDesktopConfig", struct.pack("<I", 1)),
-                  Field(2, b"AllowOverlay", struct.pack("<I", 1)),
-                  Field(0, b"tags", [])]
+        appid = (zlib.crc32((values[b"Exe"] + values[b"AppName"]).encode()) | 0x80000000) & 0xFFFFFFFF
+        fields = [
+            Field(2, b"appid", struct.pack("<I", appid)),
+            Field(1, b"AppName", values[b"AppName"].encode("utf-8") + b"\0"),
+            Field(1, b"Exe", values[b"Exe"].encode("utf-8") + b"\0"),
+            Field(1, b"StartDir", values[b"StartDir"].encode("utf-8") + b"\0"),
+            Field(1, b"icon", values[b"icon"].encode("utf-8") + b"\0"),
+            Field(1, b"ShortcutPath", b"\0"),
+            Field(1, b"LaunchOptions", values[b"LaunchOptions"].encode("utf-8") + b"\0"),
+            Field(2, b"AllowDesktopConfig", struct.pack("<I", 1)),
+            Field(2, b"AllowOverlay", struct.pack("<I", 1)),
+            Field(2, b"OpenVR", struct.pack("<I", 0)),
+            Field(2, b"Devkit", struct.pack("<I", 0)),
+            Field(1, b"DevkitGameID", b"\0"),
+            Field(2, b"DevkitOverrideAppID", struct.pack("<I", 0)),
+            Field(2, b"LastPlayTime", struct.pack("<I", 0)),
+            Field(1, b"FlatpakAppID", b"\0"),
+            Field(0, b"tags", []),
+        ]
         entries.append(Field(0, str(key).encode(), fields))
-    for name, value in values.items():
-        set_field(fields, Field(1, name, value.encode("utf-8") + b"\0"))
+    if existing:
+        if not _has_field(fields, b"AllowDesktopConfig"):
+            fields.append(Field(2, b"AllowDesktopConfig", struct.pack("<I", 1)))
+        if not _has_field(fields, b"AllowOverlay"):
+            fields.append(Field(2, b"AllowOverlay", struct.pack("<I", 1)))
+        if not _has_field(fields, b"tags"):
+            fields.append(Field(0, b"tags", []))
     output = encode(tree)
     return output, ("steam_up_to_date" if output == data else "steam_updated") if existing else "steam_added"
 
@@ -215,18 +256,28 @@ def read_database(path):
 
 
 def change(root, token, action, candidates=None, running=is_process_running):
-    records = {key: folder for key, _, folder in accounts(candidates)}
-    if token not in records:
+    matches = [(key, suffix, folder) for key, suffix, folder in accounts(candidates) if key == token]
+    if not matches:
         raise UpdateError("steam_unavailable")
-    folder = records[token]
+    _, suffix, folder = matches[0]
     file = child(folder, "shortcuts.vdf")
+    values = requested(root)
+    info = {
+        "steam_detected": True,
+        "account_suffix": suffix,
+        "executable": values[b"Exe"].strip('"'),
+        "start_dir": values[b"StartDir"].strip('"'),
+        "launch_options": values[b"LaunchOptions"],
+        "icon": values[b"icon"],
+    }
     if action == "status":
-        return {"code": revise(read_database(file), requested(root), action)[1]}
+        _, status = revise(read_database(file), values, action)
+        return {"code": status, "verified": status == "steam_present", **info}
     if running("steam.exe"):
         raise UpdateError("steam_running")
     with lock(folder, ".ouroboros-shortcuts.lock"):
         original = read_database(file)
-        revised, status = revise(original, requested(root), action)
+        revised, status = revise(original, values, action)
         if revised != original:
             if running("steam.exe") or read_database(file) != original:
                 raise UpdateError("steam_running")
@@ -235,4 +286,9 @@ def change(root, token, action, candidates=None, running=is_process_running):
             if running("steam.exe") or read_database(file) != original:
                 raise UpdateError("steam_running")
             atomic_data(file, data=revised)
-        return {"code": status}
+            written = read_database(file)
+            _, check = revise(written, values, "status")
+            expected_present = "steam_absent" if action == "remove" else "steam_present"
+            if written != revised or check != expected_present:
+                raise UpdateError("steam_invalid", "Shortcut database verification after write failed")
+        return {"code": status, "verified": True, **info}

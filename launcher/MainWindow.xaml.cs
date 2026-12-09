@@ -934,22 +934,100 @@ public partial class MainWindow : Window
         return Process.Start(start) ?? throw new IOException("Unable to launch XC3.");
     }
 
-    internal static async Task<int> PlayFromSteam()
+    private static string ResolveConfiguredFolder(LauncherState? state, LauncherPaths? sidecar, string localAppData)
+    {
+        if (!string.IsNullOrWhiteSpace(state?.Folder)) return Path.GetFullPath(state.Folder);
+        if (!string.IsNullOrWhiteSpace(sidecar?.Root)) return Path.GetFullPath(sidecar.Root);
+        return Path.Combine(localAppData, "Game");
+    }
+
+    private static string? ReadinessFailure(string folder, InstallMarker? marker)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+            return "Selected installation folder does not exist.";
+        if (marker == null)
+            return "Installation receipt (ouroboros-install.json) is missing or invalid.";
+        if (!File.Exists(marker.Exe)) return $"Missing game executable: {marker.Exe}";
+        if (!File.Exists(Path.Combine(marker.Exefs, "main.npdm"))) return "Missing ExeFS main.npdm.";
+        if (!File.Exists(Path.Combine(marker.Content, "aoc", "010074f013263009", "romfs", "bf3.ard"))) return "Missing game content bf3.ard.";
+        if (!File.Exists(marker.Shader_Pack)) return $"Missing shader pack: {marker.Shader_Pack}";
+        if (!File.Exists(Path.Combine(marker.Media, "avcodec-63.dll"))) return "Missing FFmpeg media runtime (avcodec-63.dll).";
+        if (!File.Exists(Path.Combine(folder, "controls.ini"))) return "Missing controls.ini.";
+        if (!File.Exists(Path.Combine(folder, "nxrt.ini"))) return "Missing nxrt.ini.";
+        if (!File.Exists(Path.Combine(folder, "relr.tsv"))) return "Missing relr.tsv.";
+        return null;
+    }
+
+    private static void WriteSteamLaunchLog(string folder, string localAppData, string line)
+    {
+        var stamp = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {line}{Environment.NewLine}";
+        foreach (var root in new[] { folder, localAppData })
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+            try
+            {
+                var logDir = Path.Combine(root, "logs");
+                Directory.CreateDirectory(logDir);
+                var logPath = Path.Combine(logDir, "steam-launch.log");
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 524288)
+                    File.WriteAllText(logPath, "", new UTF8Encoding(false));
+                File.AppendAllText(logPath, stamp, new UTF8Encoding(false));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    internal static async Task<int> PlayFromSteam(string[]? args = null)
     {
         var basePath = AppContext.BaseDirectory;
         var sidecar = Read<LauncherPaths>(Path.Combine(basePath, "launcher.paths.json"));
         var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ouroboros");
         var state = Read<LauncherState>(Path.Combine(sidecar == null ? local : basePath, "launcher.user.json"));
-        var folder = state?.Folder ?? sidecar?.Root ?? Path.Combine(local, "Game");
-        var marker = Read<InstallMarker>(Path.Combine(folder, "ouroboros-install.json"));
-        if (marker == null || !IsReady(folder, marker))
-            throw new IOException("Open the launcher and select a ready installation first.");
+        string? explicitDir = null;
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], "--install-dir", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(args[i + 1]))
+                    explicitDir = Path.GetFullPath(args[i + 1]);
+            }
+        }
+        var folder = explicitDir ?? ResolveConfiguredFolder(state, sidecar, local);
+        var marker = Directory.Exists(folder) ? Read<InstallMarker>(Path.Combine(folder, "ouroboros-install.json")) : null;
+        var problem = ReadinessFailure(folder, marker);
+        if (problem != null || marker == null || !IsReady(folder, marker))
+        {
+            var reason = problem ?? "Installation readiness verification failed.";
+            WriteSteamLaunchLog(folder, local, $"LAUNCH_BLOCKED launcher={basePath} folder={folder} reason={reason}");
+            throw new IOException($"Open the launcher and select a ready installation first. ({reason})");
+        }
+        if (AnyGame())
+        {
+            WriteSteamLaunchLog(folder, local, $"LAUNCH_BLOCKED launcher={basePath} folder={folder} reason=xc3_already_running");
+            throw new InvalidOperationException("Xenoblade Chronicles 3 is already running.");
+        }
         var locale = new Locale();
         locale.Select(state?.UiLanguage ?? Locale.FromLegacyIndex(state?.Language));
-        using var process = await StartVerifiedGame(marker, folder, locale.Code, false);
-        if (process == null) return 0;
-        await process.WaitForExitAsync();
-        return process.ExitCode;
+        try
+        {
+            WriteSteamLaunchLog(folder, local,
+                $"LAUNCH_START launcher={basePath} folder={folder} exe={marker.Exe} exefs={marker.Exefs} content={marker.Content} media={marker.Media} locale={locale.Code}");
+            using var process = await StartVerifiedGame(marker, folder, locale.Code, false);
+            if (process == null)
+            {
+                WriteSteamLaunchLog(folder, local, "LAUNCH_ABORTED reason=xc3_already_running");
+                throw new InvalidOperationException("Xenoblade Chronicles 3 is already running.");
+            }
+            WriteSteamLaunchLog(folder, local, $"LAUNCH_ACTIVE pid={process.Id} waiting_for_exit=true");
+            await process.WaitForExitAsync();
+            WriteSteamLaunchLog(folder, local, $"LAUNCH_EXIT pid={process.Id} exit_code=0x{process.ExitCode:X8} ({process.ExitCode})");
+            return process.ExitCode;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException)
+        {
+            WriteSteamLaunchLog(folder, local, $"LAUNCH_ERROR type={ex.GetType().Name} message={ex.Message}");
+            throw;
+        }
     }
 
     // ==================== TELEMETRY / HARDWARE READERS ====================

@@ -83,6 +83,7 @@ public partial class MainWindow
     private JsonElement steamAccounts;
     private string steamToken = "";
     private string steamCode = "";
+    private string steamSummary = "";
     private string updateCode = "";
     private string lastUpdateCheck = "";
     private bool autoCheckUpdates, startingAfterUpdate;
@@ -327,7 +328,28 @@ public partial class MainWindow
         add.IsEnabled = !steamBusy;
         actions.Children.Add(add);
         area.Children.Add(actions);
-        if (steamCode != "") area.Children.Add(QolText(QolMessage(steamCode)));
+        if (!Ready)
+            area.Children.Add(QolText(T("Select or complete a ready game installation before launching from Steam.")));
+        if (steamCode != "")
+        {
+            bool steamIsErr = steamCode is "steam_running" or "steam_unavailable" or "steam_invalid" or "steam_duplicate" or "operation_failed";
+            var banner = new Border
+            {
+                Background = steamIsErr ? HexBrush("#2A151E") : HexBrush("#16232B"),
+                BorderBrush = steamIsErr ? ResBrush("CrimsonPrimaryBrush") : ResBrush("OuroborosBlueBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = new TextBlock
+                {
+                    Text = string.IsNullOrEmpty(steamSummary) ? QolMessage(steamCode) : $"{QolMessage(steamCode)}\n{steamSummary}",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = steamIsErr ? HexBrush("#F6A4B5") : HexBrush("#D6E8FF")
+                }
+            };
+            area.Children.Add(banner);
+        }
         if (steamAccounts.ValueKind == JsonValueKind.Array && steamAccounts.GetArrayLength() != 0)
         {
             var select = new ComboBox { Margin = new Thickness(0, 0, 0, 10), DisplayMemberPath = "Name", SelectedValuePath = "Value" };
@@ -354,10 +376,11 @@ public partial class MainWindow
         {
             var result = await QolWorker.Run("steam-accounts");
             steamCode = QolWorker.Text(result, "code");
+            steamSummary = "";
             steamAccounts = result.TryGetProperty("accounts", out var accounts) ? accounts.Clone() : default;
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
-        { steamCode = "operation_failed"; }
+        { steamCode = "operation_failed"; steamSummary = ""; }
         finally { steamBusy = false; Build(); }
     }
 
@@ -373,9 +396,14 @@ public partial class MainWindow
         {
             var result = await QolWorker.Run("steam", null, steamToken, operation);
             steamCode = QolWorker.Text(result, "code");
+            var suffix = QolWorker.Text(result, "account_suffix");
+            var launchOpts = QolWorker.Text(result, "launch_options");
+            var exePath = QolWorker.Text(result, "executable");
+            steamSummary = string.IsNullOrEmpty(suffix) ? "" :
+                $"••••{suffix}  ·  {Path.GetFileName(exePath)} {launchOpts}".Trim();
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
-        { steamCode = "operation_failed"; }
+        { steamCode = "operation_failed"; steamSummary = ""; }
         finally { steamBusy = false; Build(); }
     }
 
@@ -413,7 +441,8 @@ public partial class MainWindow
                     os_error = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("error_code", out var osError)
                         && osError.ValueKind == JsonValueKind.Number ? osError.GetInt32() : (int?)null,
                     rollback,
-                    steam = steamCode
+                    steam = steamCode,
+                    steam_install_ready = Ready
                 };
                 Clipboard.SetText(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
             }));

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,11 +15,51 @@ public partial class App : Application
 {
     private Mutex? instance;
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string lpszShortPath, [Out] char[] lpszLongPath, uint cchBuffer);
+
+    private static string CanonicalBaseDirectory()
+    {
+        var full = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+        var buf = new char[32768];
+        var len = GetLongPathNameW(full, buf, (uint)buf.Length);
+        return (len > 0 && len < buf.Length ? new string(buf, 0, (int)len) : full).TrimEnd('\\').ToUpperInvariant();
+    }
+
+    internal static bool IsDirectGameLaunch(string[] args) =>
+        args.Any(arg => string.Equals(arg, "--steam-play", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(arg, "--launch-game", StringComparison.OrdinalIgnoreCase));
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\').ToUpperInvariant())));
+        var directLaunch = IsDirectGameLaunch(e.Args);
+        if (directLaunch)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try
+            {
+                var exitCode = await Ouroboros.MainWindow.PlayFromSteam(e.Args);
+                Environment.ExitCode = exitCode;
+                Shutdown(exitCode);
+            }
+            catch (Exception exc) when (exc is IOException or InvalidOperationException or JsonException or ArgumentException or
+                                             UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                var locale = new Locale();
+                var text = exc is IOException or InvalidOperationException or JsonException
+                    ? exc.Message
+                    : locale["Open the launcher and select a ready installation first."];
+                Console.Error.WriteLine(text);
+                if (!string.Equals(Environment.GetEnvironmentVariable("OUROBOROS_HEADLESS"), "1", StringComparison.Ordinal))
+                    MessageBox.Show(text, "Project Ouroboros", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Environment.ExitCode = 1;
+                Shutdown(1);
+            }
+            return;
+        }
+
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CanonicalBaseDirectory())));
         instance = new Mutex(true, @"Local\Ouroboros-" + key, out var first);
         if (!first)
         {
@@ -39,25 +80,17 @@ public partial class App : Application
                 Shutdown();
                 return;
             }
-            if (e.Args is ["--steam-play"])
-            {
-                ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                Shutdown(await Ouroboros.MainWindow.PlayFromSteam());
-                return;
-            }
             var window = new MainWindow();
             MainWindow = window;
             if (confirm)
                 window.ConfirmUpdateStartup(token);
             window.Show();
         }
-        catch (Exception exc) when (exc is IOException or InvalidOperationException or JsonException or
+        catch (Exception exc) when (exc is IOException or InvalidOperationException or JsonException or ArgumentException or
                                      UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             var locale = new Locale();
-            var text = e.Args is ["--steam-play"] ? "Open the launcher and select a ready installation first." :
-                "The launcher needs update recovery.";
-            MessageBox.Show(locale[text], "Project Ouroboros", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(locale["The launcher needs update recovery."], "Project Ouroboros", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown(1);
         }
     }
