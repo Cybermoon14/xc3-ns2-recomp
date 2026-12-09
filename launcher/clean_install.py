@@ -349,7 +349,6 @@ def verify_toolchain(descriptor):
         link_exe = tools["VcBin"] / "link.exe"
         if not link_exe.is_file():
             raise ValueError("Toolchain validation: MSVC CRT toolchain is missing link.exe.")
-        _run_probe("MSVC link.exe", link_exe, ["/?"], allow_rc=None, expect_tokens=("linker", "microsoft", "usage"))
 
     llvm_bin = tools["ClangCl"].parent
     for key, fname, probe_args, ok_rc, tokens in (

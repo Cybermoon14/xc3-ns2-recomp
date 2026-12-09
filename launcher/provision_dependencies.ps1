@@ -242,11 +242,10 @@ function Find-MsvcRoot([string]$Root, [System.Collections.Generic.List[string]]$
         }
     }
     foreach ($dir in (Get-SupportedMsvcToolsets -Roots $roots)) {
-        if ((Test-MsvcLayout $dir.FullName) -and
-            (Test-RunnableTool (Join-Path $dir.FullName "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage")) {
+        if (Test-MsvcLayout $dir.FullName) {
             return $dir.FullName
         }
-        if ($null -ne $Rejections) { $Rejections.Add("MSVC 14.44 at '$($dir.FullName)' failed layout or execution validation") }
+        if ($null -ne $Rejections) { $Rejections.Add("MSVC 14.44 at '$($dir.FullName)' failed layout validation") }
     }
     return $null
 }
@@ -617,10 +616,11 @@ function Provision-MsvcCrt([string]$Root) {
             if ($LASTEXITCODE -ne 0) { throw "Failed extracting $($pkg.Name)." }
         }
         $verified = Get-SupportedMsvcToolsets -Roots @((Join-Path $stage "Contents/VC/Tools/MSVC")) |
-            Where-Object { (Test-MsvcLayout $_.FullName) -and
-                (Test-RunnableTool (Join-Path $_.FullName "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage") } |
+            Where-Object { Test-MsvcLayout $_.FullName } |
             Select-Object -First 1
-        if (!$verified) { throw "Provisioned MSVC 14.44 did not pass layout and linker checks." }
+        if (!$verified) { throw "Provisioned MSVC 14.44 did not pass layout checks." }
+        # Do not launch MSVC's unused linker inside the directory before moving it.
+        # The descriptor preflight runs the selected lld-link after provisioning.
         $version = $verified.Name
         [IO.Directory]::Move($stage, $published)
         foreach ($pkg in $MsvcVsixPkgs) {
