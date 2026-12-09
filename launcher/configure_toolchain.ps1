@@ -48,15 +48,16 @@ function ExecutablePath([string]$Path, [string]$Name, [bool]$Required = $true) {
 }
 
 if (!$MsvcRoot) {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
-    if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw "Install the official Visual Studio C++ Build Tools or set -MsvcRoot." }
-    $vs = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
-    if (!$vs) { throw "Visual Studio C++ Build Tools were not found." }
-    $vcRoot = Join-Path $vs "VC/Tools/MSVC"
-    $versionFile = Join-Path $vs "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
-    $vcVersion = (Get-Content -LiteralPath $versionFile -Raw).Trim()
-    $MsvcRoot = Join-Path $vcRoot $vcVersion
+    . (Join-Path $PSScriptRoot "msvc_toolset.ps1")
+    $toolset = Get-SupportedMsvcToolsets -Roots @(Get-VisualStudioMsvcRoots) | Where-Object {
+        (Test-Path -LiteralPath (Join-Path $_.FullName "include/yvals_core.h") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $_.FullName "lib/x64/libcmt.lib") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $_.FullName "bin/Hostx64/x64/link.exe") -PathType Leaf)
+    } | Select-Object -First 1
+    if (!$toolset) { throw "MSVC 14.44 was not found. Run provision_dependencies.ps1 to select or obtain it." }
+    $MsvcRoot = $toolset.FullName
     if (!$ClangCl) {
+        $vs = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $toolset.Parent.FullName))
         $llvm = Join-Path $vs "VC/Tools/Llvm/x64/bin/clang-cl.exe"
         if (Test-Path -LiteralPath $llvm -PathType Leaf) { $ClangCl = $llvm }
     }

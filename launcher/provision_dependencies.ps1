@@ -46,6 +46,12 @@ $MsvcVsixPkgs = @(
         Sha  = "f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a"
     },
     @{
+        Id   = "crt_x64_store"
+        Name = "Microsoft.VC.14.44.17.14.CRT.x64.Store.base.vsix"
+        Url  = "https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/9135b03c0df53c7a0aa9bef7230a1c2ff4263a0ee7baa7e419d034f484f6bb56/Microsoft.VC.14.44.17.14.CRT.x64.Store.base.vsix"
+        Sha  = "9135b03c0df53c7a0aa9bef7230a1c2ff4263a0ee7baa7e419d034f484f6bb56"
+    },
+    @{
         Id   = "tools_x64"
         Name = "Microsoft.VC.14.44.17.14.Tools.HostX64.TargetX64.base.vsix"
         Url  = "https://download.visualstudio.microsoft.com/download/pr/68398668-2749-47a9-a7be-0f777acfa4bf/fb0eb9097fcac86ae264917fa543aecb6ab88c6656f29d912de56bfde802c541/Microsoft.VC.14.44.17.14.Tools.HostX64.TargetX64.base.vsix"
@@ -218,48 +224,29 @@ function Test-SdkLayout([string]$Include, [string]$Library, [string]$Bin) {
 
 function Test-MsvcLayout([string]$Root) {
     return (Test-RequiredFiles $Root @("include/vcruntime.h", "include/yvals_core.h",
-        "lib/x64/libcmt.lib", "lib/x64/msvcprt.lib", "bin/Hostx64/x64/link.exe"))
+        "lib/x64/libcmt.lib", "lib/x64/msvcprt.lib", "lib/x64/oldnames.lib", "lib/x64/libvcruntime.lib",
+        "lib/x64/vcruntime.lib", "bin/Hostx64/x64/link.exe"))
 }
 
+. (Join-Path $PSScriptRoot "msvc_toolset.ps1")
+
 function Find-MsvcRoot([string]$Root, [System.Collections.Generic.List[string]]$Rejections = $null) {
-    # 1. Existing Visual Studio Build Tools on host
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
-    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
-        $vsInstall = (& $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
-        if ($vsInstall) {
-            $versionFile = Join-Path $vsInstall "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
-            if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
-                $vcRaw = Get-Content -LiteralPath $versionFile -Raw
-                $vcVer = if ($null -eq $vcRaw) { "" } else { ($vcRaw | Out-String).Trim() }
-                $candidateMsvc = if ($vcVer) { Join-Path $vsInstall "VC/Tools/MSVC/$vcVer" } else { $null }
-                if ($candidateMsvc) {
-                    if (!(Test-MsvcLayout $candidateMsvc)) {
-                        if ($null -ne $Rejections) { $Rejections.Add("host MSVC at '$candidateMsvc' failed layout check") }
-                    } elseif (!(Test-RunnableTool (Join-Path $candidateMsvc "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage")) {
-                        if ($null -ne $Rejections) { $Rejections.Add("host MSVC linker failed execution check at '$candidateMsvc'") }
-                    } else {
-                        return (Resolve-Path -LiteralPath $candidateMsvc).Path
-                    }
-                }
+    $roots = @(Get-VisualStudioMsvcRoots)
+    if ($Root) {
+        $roots += Join-Path $Root "msvc/Contents/VC/Tools/MSVC"
+        $sets = Join-Path $Root "msvc/sets"
+        if (Test-Path -LiteralPath $sets -PathType Container) {
+            foreach ($set in (Get-ChildItem -LiteralPath $sets -Directory)) {
+                $roots += Join-Path $set.FullName "Contents/VC/Tools/MSVC"
             }
         }
     }
-    # 2. Provisioned official MSVC inside DepsRoot
-    if ($Root) {
-        $vcBase = Join-Path $Root "msvc/Contents/VC/Tools/MSVC"
-        if (Test-Path -LiteralPath $vcBase -PathType Container) {
-            foreach ($dir in (Get-ChildItem -LiteralPath $vcBase -Directory | Sort-Object Name -Descending)) {
-                if (!(Test-MsvcLayout $dir.FullName)) {
-                    if ($null -ne $Rejections) { $Rejections.Add("cached MSVC at '$($dir.FullName)' failed layout check") }
-                    continue
-                }
-                if (!(Test-RunnableTool (Join-Path $dir.FullName "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage")) {
-                    if ($null -ne $Rejections) { $Rejections.Add("cached MSVC linker failed execution check at '$($dir.FullName)'") }
-                    continue
-                }
-                return $dir.FullName
-            }
+    foreach ($dir in (Get-SupportedMsvcToolsets -Roots $roots)) {
+        if ((Test-MsvcLayout $dir.FullName) -and
+            (Test-RunnableTool (Join-Path $dir.FullName "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage")) {
+            return $dir.FullName
         }
+        if ($null -ne $Rejections) { $Rejections.Add("MSVC 14.44 at '$($dir.FullName)' failed layout or execution validation") }
     }
     return $null
 }
@@ -608,21 +595,43 @@ function Provision-MsvcCrt([string]$Root) {
         Write-Host "[provision] Verified Microsoft Visual C++ CRT & Linker at $existing."
         return $existing
     }
-    $msvcDir = Join-Path $Root "msvc"
+    $msvcDir = [IO.Path]::GetFullPath((Join-Path $Root "msvc"))
     $dlDir = Join-Path $msvcDir "downloads"
-    New-Item -ItemType Directory -Path $msvcDir, $dlDir -Force | Out-Null
-    foreach ($pkg in $MsvcVsixPkgs) {
-        $vsix = Join-Path $dlDir $pkg.Name
-        Download-Checked -Url $pkg.Url -Dest $vsix -ExpectedSha256 $pkg.Sha
-        Write-Host "[provision] Extracting official $($pkg.Name)..."
-        & tar.exe -xf $vsix -C $msvcDir "Contents/VC"
-        if ($LASTEXITCODE -ne 0) { throw "Failed extracting $($pkg.Name)." }
-        Remove-Item -LiteralPath $vsix -Force -ErrorAction SilentlyContinue
+    $sets = Join-Path $msvcDir "sets"
+    New-Item -ItemType Directory -Path $dlDir, $sets -Force | Out-Null
+    $identity = [guid]::NewGuid().ToString("N")
+    $stage = [IO.Path]::GetFullPath((Join-Path $msvcDir ".staging-$identity"))
+    $published = [IO.Path]::GetFullPath((Join-Path $sets $identity))
+    $prefix = $msvcDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if (!$stage.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        !$published.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unexpected MSVC staging location."
     }
-    Remove-Item -LiteralPath $dlDir -Recurse -Force -ErrorAction SilentlyContinue
-    $found = Find-MsvcRoot -Root $Root
-    if (!$found) { throw "Provisioned Microsoft MSVC CRT layout incomplete after extraction." }
-    return $found
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        foreach ($pkg in $MsvcVsixPkgs) {
+            $vsix = Join-Path $dlDir $pkg.Name
+            Download-Checked -Url $pkg.Url -Dest $vsix -ExpectedSha256 $pkg.Sha
+            Write-Host "[provision] Extracting official $($pkg.Name)..."
+            & tar.exe -xf $vsix -C $stage "Contents/VC"
+            if ($LASTEXITCODE -ne 0) { throw "Failed extracting $($pkg.Name)." }
+        }
+        $verified = Get-SupportedMsvcToolsets -Roots @((Join-Path $stage "Contents/VC/Tools/MSVC")) |
+            Where-Object { (Test-MsvcLayout $_.FullName) -and
+                (Test-RunnableTool (Join-Path $_.FullName "bin/Hostx64/x64/link.exe") @("/?") @() "Incremental Linker|Linker|usage") } |
+            Select-Object -First 1
+        if (!$verified) { throw "Provisioned MSVC 14.44 did not pass layout and linker checks." }
+        $version = $verified.Name
+        [IO.Directory]::Move($stage, $published)
+        foreach ($pkg in $MsvcVsixPkgs) {
+            Remove-Item -LiteralPath (Join-Path $dlDir $pkg.Name) -Force -ErrorAction SilentlyContinue
+        }
+        return (Join-Path $published "Contents/VC/Tools/MSVC/$version")
+    } finally {
+        if (Test-Path -LiteralPath $stage -PathType Container) {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Provision-SpirvTools([string]$Root) {
@@ -746,7 +755,7 @@ $provisionable = @()
 if (!$detected.msvc_root) {
     $provisionable += [ordered]@{
         id="msvc_crt"; name="Microsoft Visual C++ 14.44 CRT Headers, x64 Libs & Linker (Official VSIX)"
-        size_mib=77; source="https://download.visualstudio.microsoft.com/ (Microsoft License Terms — downloaded on consent)"
+        size_mib=104; source="https://download.visualstudio.microsoft.com/ (Microsoft License Terms — downloaded on consent)"
         requires_network=$true
     }
 }

@@ -13,6 +13,9 @@ REPO=Path(__file__).resolve().parents[1]
 LIFTER="80620fe41f735471f03b67b99972a6233fe43557"
 
 
+PUBLIC_SHARD_FLAGS = ("--opt", "/O1", "--march", "x86-64-v3")
+
+
 def build(exefs,backend,out,clang,workers,manifest=None):
     source=plan(exefs, manifest or REPO/"reports/08_MODULE_MAP.csv")
     if tool_commit(backend)!=LIFTER:
@@ -46,11 +49,13 @@ def build(exefs,backend,out,clang,workers,manifest=None):
         f'MODULE({module["name"]}, {module["index"]}, 0x{module["base"]:x}ULL, "{module["sha256"]}")\n'
         for module in source["modules"]),encoding="ascii")
     if clang:
-        subprocess.run([sys.executable,"-B",str(REPO/"scripts/build_lifted_r3.py"),
+        result = subprocess.run([sys.executable,"-B",str(REPO/"scripts/build_lifted_r3.py"),
                         "--clang-cl",str(clang),"--recomp-include",str(backend/"include"),
                         "--lift-root",str(generated),"--out",str(out/"objects"),
-                        "--jobs",str(workers),"--all","--opt","/O1","--march","x86-64-v3",
-                        "--lifter-revision",LIFTER],check=True)
+                        "--jobs",str(workers),"--all",*PUBLIC_SHARD_FLAGS,
+                        "--lifter-revision",LIFTER])
+        if result.returncode:
+            raise SystemExit(result.returncode)
         manifest_path=out/"objects/build_manifest.json"
         if not manifest_path.is_file():
             raise ValueError("CPU object builder did not publish build_manifest.json.")

@@ -782,11 +782,62 @@ public partial class MainWindow
         }
     }
 
-    private void CopyInstallDiagnostics()
+    private async void CopyInstallDiagnostics()
+    {
+        var stage = lastInstallError?.Stage ?? installCurrentStage;
+        var detail = lastInstallError?.Message ?? "";
+        if (!stage.Contains("Prepare Native Code", StringComparison.OrdinalIgnoreCase) &&
+            !detail.Contains("STL1000", StringComparison.OrdinalIgnoreCase) &&
+            !detail.Contains("Lifted compiler preflight", StringComparison.OrdinalIgnoreCase) &&
+            !detail.Contains("MSVC 14.", StringComparison.OrdinalIgnoreCase))
+        {
+            CopyOtherInstallDiagnostics();
+            return;
+        }
+
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var target = string.IsNullOrWhiteSpace(destination) ? baseDir : Path.GetFullPath(destination.Trim());
+            var setup = new ProcessStartInfo(ResolvePythonExecutable())
+            {
+                WorkingDirectory = baseDir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            foreach (var arg in new[] { "-B", "-X", "utf8", paths.Worker, "install-diagnostics", target, baseDir,
+                                        stage })
+                setup.ArgumentList.Add(arg);
+
+            using var report = Process.Start(setup) ?? throw new IOException("Cannot start the diagnostics worker.");
+            var output = report.StandardOutput.ReadToEndAsync();
+            var error = report.StandardError.ReadToEndAsync();
+            await report.WaitForExitAsync();
+            var result = await output;
+            await error;
+            if (report.ExitCode != 0) throw new IOException($"Diagnostics worker exit {report.ExitCode}.");
+            using var document = JsonDocument.Parse(result);
+            Clipboard.SetText(JsonSerializer.Serialize(document.RootElement, new JsonSerializerOptions { WriteIndented = true }));
+            statusText = "Diagnostics copied to clipboard.";
+            statusIsError = false;
+        }
+        catch (Exception ex)
+        {
+            statusText = $"Could not copy diagnostics: {ex.Message}";
+            statusIsError = true;
+        }
+        Build();
+    }
+
+    private void CopyOtherInstallDiagnostics()
     {
         var sb = new StringBuilder();
         sb.AppendLine("Project Ouroboros — Installation Diagnostics");
-        sb.AppendLine($"Launcher Version: 0.2.0 (v0.1.0-preview)");
+        sb.AppendLine($"Launcher Version: {typeof(MainWindow).Assembly.GetName().Version}");
         sb.AppendLine($"Stage: {lastInstallError?.Stage ?? installCurrentStage}");
         if (lastInstallError != null)
         {

@@ -808,7 +808,8 @@ public partial class MainWindow : Window
             if (task.ExitCode != 0 || last == null)
             {
                 var errDetail = string.IsNullOrWhiteSpace(details) ? (last ?? "Process exited without output.") : details;
-                var firstLine = ExtractMeaningfulErrorLine(errDetail);
+                var activityTail = log.ToString();
+                var firstLine = ExtractMeaningfulErrorLine(activityTail + "\\n" + errDetail);
                 SetInstallError(
                     string.IsNullOrWhiteSpace(installCurrentStage) ? $"Worker ({command})" : installCurrentStage,
                     firstLine,

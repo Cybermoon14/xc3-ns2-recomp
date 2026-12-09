@@ -16,9 +16,9 @@ EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
     "launcher/Themes/Colors.xaml", "launcher/Themes/Controls.xaml", "launcher/Themes/Typography.xaml",
-    "launcher/backend.py", "launcher/win_process.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
+    "launcher/backend.py", "launcher/installation_diagnostics.py", "launcher/win_process.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
     "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py",
-    "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1",
+    "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1", "launcher/msvc_toolset.ps1",
     "launcher/assemble_portable_toolchain.ps1",
     "launcher/build_profile_variant.py", "launcher/shader-reference-r4.tsv",
     "launcher/shader-reference-exclusions.json", "launcher/archive-fingerprints.json",
@@ -44,7 +44,7 @@ def source_file(path):
     if path.as_posix() in (
         "tests/test_launcher_r7.py","tests/test_standalone_r8.py","tests/test_premium_launcher.py",
         "tests/test_controller_prompts.py","tests/test_tools.py","tests/test_locale_and_portable.py",
-        "tests/test_object_cache_and_pipeline.py",
+        "tests/test_object_cache_and_pipeline.py", "tests/test_community_installation.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",
@@ -109,7 +109,7 @@ def package(release,export,archive,portable_toolchain=None):
             raise ValueError(f"Unexpected public package entry: {path.name}")
     head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"]).decode("utf-8",errors="replace").strip()
     summary={
-        "launcher_version":"0.1.0-preview",
+        "launcher_version":"0.1.1-preview",
         "source_commit":head,
         "scope":"self-contained Windows preview with portable toolchain",
         "default_language":"en-US",

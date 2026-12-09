@@ -13,9 +13,11 @@ from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -247,6 +249,130 @@ def _is_oom_failure(rc: int, msg: str, avail_gib: float | None) -> bool:
     return False
 
 
+
+def compile_flags(opt, march, pgo_gen=False, pgo_use=None):
+    extra_flags: list[str] = []
+    if march:
+        extra_flags.append(f"/clang:-march={march}")
+    if pgo_gen:
+        extra_flags.append("/clang:-fprofile-instr-generate")
+    if pgo_use:
+        prof = str(pgo_use.resolve(strict=True))
+        extra_flags.append(f"/clang:-fprofile-instr-use={prof}")
+        extra_flags.append("-Wno-profile-instr-out-of-date")
+        extra_flags.append("-Wno-profile-instr-unprofiled")
+
+    semantic_args = [
+        "/nologo", "/c", opt, "/w",
+        "/EHs-c-", "/GR-", "/GS-",
+        "-std:c++20", "-MT",
+        "-fno-strict-aliasing",
+        "/clang:-ffp-contract=off",
+        "-fno-math-errno",
+        "-fno-threadsafe-statics",
+        "-mcx16", "-mfma",
+        "-DNX_INLINE_INDIRECT",
+        *extra_flags,
+    ]
+
+    return semantic_args, extra_flags
+
+
+def compiler_command(clang, flags, include, source, output):
+    return [str(clang), *flags, f"/I{include}", f"/I{source.parent}", f"/Fo{output}", str(source)]
+
+
+def compiler_errors(output):
+    return tuple(dict.fromkeys(
+        match.group(1).strip()
+        for match in re.finditer(r"(?mi)^.*?\b(?:fatal error|error):\s*([^\r\n]+)", output)
+    ))
+
+
+V3_FEATURES = frozenset(("avx", "avx2", "bmi", "bmi2", "f16c", "fma", "lzcnt", "movbe", "xsave"))
+COMPILER_PROBE = r"""
+#include <nxrecomp/cxx.h>
+#include "funcs.h"
+#include <Windows.h>
+#include <corecrt.h>
+#include <cstdio>
+#include <immintrin.h>
+
+extern "C" void ouroboros_probe(Ctx* ctx, const float* src, float* dst) {
+    const __m256 value = _mm256_loadu_ps(src);
+    _mm256_storeu_ps(dst, _mm256_fmadd_ps(value, value, value));
+    ctx->x[0] = std::bit_cast<uint32_t>(dst[0]);
+}
+
+int main() {
+    return std::printf("%lu\n", GetCurrentProcessId()) < 0;
+}
+"""
+
+
+def compiler_preflight(clang, include, out, opt, march, linker=None):
+    """Compile an original lifted-style TU and link against the selected x64 CRT and SDK."""
+    out.mkdir(parents=True, exist_ok=True)
+    receipt = out / "compiler-preflight.json"
+    record = {"compiler_version": compiler_version(str(clang)), "target": march,
+              "include": os.environ.get("INCLUDE", "").split(os.pathsep)}
+    linker = linker or clang.with_name("lld-link.exe")
+    report_error = ""
+    try:
+        resource = subprocess.run([str(clang), "/clang:-print-resource-dir"], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=15, check=True)
+        record["resource_dir"] = resource.stdout.strip()
+        if march == "x86-64-v3":
+            native = subprocess.run([str(clang), "/nologo", "/c", "/clang:-march=native", "/clang:-###", "/Tc-"],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=15, check=True)
+            features = set(re.findall(r'"-target-feature" "\+([^"]+)"', native.stderr))
+            record["cpu_features"] = sorted(features)
+            if not features:
+                raise ValueError("Clang could not determine host CPU instruction sets.")
+            missing = sorted(V3_FEATURES - features)
+            if missing:
+                raise ValueError(f"Unsupported instruction set for x86-64-v3. Missing: {', '.join(missing)}.")
+        with tempfile.TemporaryDirectory(prefix="lifted-preflight-", dir=out) as directory:
+            folder = Path(directory)
+            source, obj = folder / "probe.cpp", folder / "probe.obj"
+            (folder / "funcs.h").write_text('#pragma once\nextern "C" void ouroboros_probe(Ctx*, const float*, float*);\n',
+                                           encoding="utf-8")
+            source.write_text(COMPILER_PROBE, encoding="utf-8")
+            flags, _ = compile_flags(opt, march)
+            command = compiler_command(clang, flags, include, source, obj)
+            record["command"] = command
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=90)
+            record.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+            if result.returncode:
+                errors = compiler_errors(result.stdout + "\n" + result.stderr)
+                raise ValueError(errors[0] if errors else f"clang-cl returned exit {result.returncode}.")
+            valid, reason = validate_coff_x64(obj)
+            if not valid:
+                raise ValueError(f"Invalid preflight COFF object: {reason}")
+            exe = folder / "probe.exe"
+            link_command = [str(linker), "/nologo", "/machine:x64", "/subsystem:console",
+                            f"/out:{exe}", str(obj), "kernel32.lib"]
+            record["link_command"] = link_command
+            linked = subprocess.run(link_command, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=45)
+            record.update(link_exit_code=linked.returncode, link_stdout=linked.stdout, link_stderr=linked.stderr)
+            if linked.returncode or not exe.is_file():
+                errors = compiler_errors(linked.stdout + "\n" + linked.stderr)
+                raise ValueError(errors[0] if errors else f"lld-link returned exit {linked.returncode}.")
+            with exe.open("rb") as binary:
+                if binary.read(2) != b"MZ":
+                    raise ValueError("The preflight linker did not produce a Windows PE executable.")
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        report_error = str(exc)
+    record["error"] = report_error
+    atomic_write_json(receipt, record)
+    if report_error:
+        raise ValueError(f"Lifted compiler preflight error: {report_error} See logs/compiler-preflight.json.")
+    print("Lifted compiler preflight passed (x64 COFF and PE link, production headers and flags).", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--clang-cl", required=True)
@@ -262,7 +388,16 @@ def main() -> int:
     ap.add_argument("--pgo-use", type=Path, help="Optimize hot shards with -fprofile-instr-use=<profdata>")
     ap.add_argument("--lifter-revision", default=None, help="Override pinned lifter revision recorded in receipts")
     ap.add_argument("--min-avail-ram-gib", type=float, default=DEFAULT_MIN_AVAIL_RAM_GIB)
+    ap.add_argument("--preflight-only", action="store_true")
+    ap.add_argument("--lld-link", type=Path)
     args = ap.parse_args()
+    if args.preflight_only:
+        try:
+            compiler_preflight(Path(args.clang_cl), args.recomp_include, args.out, args.opt, args.march, args.lld_link)
+        except ValueError as exc:
+            print(str(exc), flush=True)
+            return 1
+        return 0
 
     out_dir = args.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -288,29 +423,7 @@ def main() -> int:
     comp_ver = compiler_version(str(clang_path))
     toolchain_sdk_crt = sdk_crt_identity()
 
-    extra_flags: list[str] = []
-    if args.march:
-        extra_flags.append(f"/clang:-march={args.march}")
-    if args.pgo_gen:
-        extra_flags.append("/clang:-fprofile-instr-generate")
-    if args.pgo_use:
-        prof = str(args.pgo_use.resolve(strict=True))
-        extra_flags.append(f"/clang:-fprofile-instr-use={prof}")
-        extra_flags.append("-Wno-profile-instr-out-of-date")
-        extra_flags.append("-Wno-profile-instr-unprofiled")
-
-    semantic_args = [
-        "/nologo", "/c", args.opt, "/w",
-        "/EHs-c-", "/GR-", "/GS-",
-        "-std:c++20", "-MT",
-        "-fno-strict-aliasing",
-        "/clang:-ffp-contract=off",
-        "-fno-math-errno",
-        "-fno-threadsafe-statics",
-        "-mcx16", "-mfma",
-        "-DNX_INLINE_INDIRECT",
-        *extra_flags,
-    ]
+    semantic_args, extra_flags = compile_flags(args.opt, args.march, args.pgo_gen, args.pgo_use)
 
     all_tasks: list[tuple[str, Path, Path, bool]] = []
     module_dirs: set[Path] = set()
@@ -404,21 +517,15 @@ def main() -> int:
     failed: list[dict[str, object]] = []
     done = 0
     throttle_logged = False
-    recomp_inc_str = str(recomp_inc)
+    repeated_errors = {}
+    systemic_error = None
 
     def compile_one(item: tuple[str, Path, Path, dict[str, object]]) -> dict[str, object]:
         mod, cpp, obj, meta = item
         s = time.monotonic()
         tid = threading.get_ident()
         tmp_obj = obj.parent / f".{cpp.stem}.{os.getpid()}.{tid}.{uuid.uuid4().hex}.obj.tmp"
-        cmd = [
-            str(clang_path),
-            *semantic_args,
-            f"/I{recomp_inc_str}",
-            f"/I{cpp.parent}",
-            f"/Fo{tmp_obj}",
-            str(cpp),
-        ]
+        cmd = compiler_command(clang_path, semantic_args, recomp_inc, cpp, tmp_obj)
         rc = -1
         msg = ""
         publish_err = ""
@@ -492,7 +599,7 @@ def main() -> int:
                         flush=True,
                     )
                     throttle_logged = True
-            while idx < len(queue) and len(in_flight) < allowed:
+            while not systemic_error and idx < len(queue) and len(in_flight) < allowed:
                 in_flight.add(pool.submit(compile_one, queue[idx]))
                 idx += 1
             if not in_flight:
@@ -507,7 +614,10 @@ def main() -> int:
                 dt = float(res["duration_s"])
                 if rc != 0:
                     log_file = logs_dir / f"{mod}_{Path(name).stem}.log"
-                    oom_hint = _is_oom_failure(rc, str(res["output"]), res["avail_ram_gib"])  # type: ignore[arg-type]
+                    fatal = compiler_errors(str(res["output"]))
+                    # A real compiler diagnostic is stronger evidence than a RAM estimate.
+                    available = None if fatal else res["avail_ram_gib"]
+                    oom_hint = _is_oom_failure(rc, str(res["output"]), available)  # type: ignore[arg-type]
                     full_text = (
                         f"Module: {mod}\n"
                         f"Shard: {res['source']}\n"
@@ -528,7 +638,16 @@ def main() -> int:
                     res["log_file"] = str(log_file)
                     res["oom_suspected"] = oom_hint
                     failed.append(res)
-                    first_err = next((ln.strip() for ln in str(res["output"]).splitlines() if ln.strip()), f"exit {rc}")
+                    first_err = f"error: {fatal[0]}" if fatal else next(
+                        (ln.strip() for ln in str(res["output"]).splitlines() if ln.strip()), f"exit {rc}"
+                    )
+                    if not oom_hint:
+                        for error in fatal:
+                            repeated_errors[error] = repeated_errors.get(error, 0) + 1
+                            if repeated_errors[error] == 3 and systemic_error is None:
+                                systemic_error = error
+                                print(f"Compilation stopped scheduling new shards after three identical errors: {error}",
+                                      flush=True)
                     print(
                         f"[FAIL {done}/{len(to_compile)}] {mod}/{name} rc={rc} ({dt:.1f}s) "
                         f"log={log_file}: {first_err}",
@@ -542,7 +661,8 @@ def main() -> int:
 
     elapsed = time.monotonic() - t0
     if failed:
-        atomic_write_json(out_dir / "build_failures.json", {"failed_count": len(failed), "failures": failed})
+        atomic_write_json(out_dir / "build_failures.json", {"failed_count": len(failed), "unscheduled": len(queue) - idx,
+                           "systemic_error": systemic_error, "failures": failed})
         print(
             f"[lifted-r3] FAILED {len(failed)} shard(s)! Full per-shard diagnostics saved in {logs_dir} "
             f"and {out_dir / 'build_failures.json'}.",

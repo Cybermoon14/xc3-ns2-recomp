@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import re
 import time
 import shutil
 
@@ -130,7 +131,15 @@ def safe_native_jobs():
 
 
 def native_environment(tools, temp_dir=None):
-    env = os.environ.copy()
+    # Drop compiler flags and SDK/VS hints from inherited developer prompts.
+    contaminated = {"CL", "_CL_", "LINK", "_LINK_", "CC", "CXX", "CPPFLAGS", "CFLAGS", "CXXFLAGS",
+                    "LDFLAGS", "RC", "RCFLAGS", "AR", "CMAKE_PREFIX_PATH", "CMAKE_TOOLCHAIN_FILE",
+                    "CMAKE_GENERATOR", "CMAKE_GENERATOR_PLATFORM", "CMAKE_GENERATOR_TOOLSET",
+                    "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER",
+                    "VCINSTALLDIR", "VCTOOLSINSTALLDIR", "VCTOOLSVERSION", "VSINSTALLDIR",
+                    "WINDOWSSDKDIR", "WINDOWSSDKVERSION", "WINDOWSSDKLIBVERSION", "WINDOWSLIBPATH",
+                    "UNIVERSALCRTSDKDIR", "UCRTVERSION", "LIBPATH"}
+    env = {key: value for key, value in os.environ.items() if key.upper() not in contaminated}
     if temp_dir is not None:
         temp_dir.mkdir(parents=True, exist_ok=True)
         env["TMP"] = str(temp_dir)
@@ -138,6 +147,7 @@ def native_environment(tools, temp_dir=None):
     env["INCLUDE"]=os.pathsep.join(str(p) for p in [tools["VcInclude"],*(tools["SdkInclude"]/name
                                                   for name in ("ucrt","um","shared","winrt"))])
     env["LIB"]=os.pathsep.join(str(p) for p in [tools["VcLibrary"],tools["SdkLibrary"]/"ucrt/x64",tools["SdkLibrary"]/"um/x64"])
+    env["LIBPATH"] = env["LIB"]
     search = [tools["ClangCl"].parent, tools["Media"] / "bin", tools["Validator"].parent, Path(sys.executable).parent]
     search.extend(tools[key].parent for key in ("CMake", "Ninja", "Git", "Nasm", "Glslang", "Python", "PowerShell", "LldLink", "LlvmLib") if key in tools)
     search.extend(tools[key] for key in ("VcBin", "SdkBin") if key in tools)
@@ -269,9 +279,13 @@ def verify_toolchain(descriptor):
     from lift_profile import tool_commit
 
     tools = read_toolchain(descriptor)
+    msvc_version = tools["VcInclude"].parent.name
+    if re.fullmatch(r"14\.\d+\.\d+", msvc_version) and not msvc_version.startswith("14.44."):
+        raise ValueError(f"MSVC {msvc_version} does not match the supported MSVC 14.44 toolset "
+                         "for the bundled Clang 19.1.7. Re-provision the official 14.44 components.")
     requirements = {
         "VcInclude": ("vcruntime.h", "yvals_core.h"),
-        "VcLibrary": ("libcmt.lib", "msvcprt.lib"),
+        "VcLibrary": ("libcmt.lib", "libvcruntime.lib", "msvcprt.lib", "vcruntime.lib", "oldnames.lib"),
         "SdkInclude": ("um/Windows.h", "shared/winapifamily.h", "ucrt/corecrt.h"),
         "SdkLibrary": ("um/x64/kernel32.lib", "ucrt/x64/ucrt.lib"),
         "Nxrt": ("third_party/fefw-recomp/runtime/CMakeLists.txt",),
@@ -362,6 +376,43 @@ def verify_toolchain(descriptor):
     return tools
 
 
+def verify_lifted_toolchain(tools, env, logs):
+    from build_inputs import PUBLIC_SHARD_FLAGS
+
+    source_root = Path(__file__).resolve().parents[1]
+    linker = tools.get("LldLink", tools["ClangCl"].with_name("lld-link.exe"))
+    result = subprocess.run([sys.executable, "-B", source_root / "scripts/build_lifted_r3.py",
+                             "--preflight-only", "--clang-cl", tools["ClangCl"], "--lld-link", linker,
+                             "--recomp-include", tools["Lifter"] / "include", "--out", logs,
+                             *PUBLIC_SHARD_FLAGS], cwd=source_root, env=env)
+    if result.returncode:
+        try:
+            failure = json.loads((logs / "compiler-preflight.json").read_text(encoding="utf-8")).get("error")
+        except (OSError, ValueError):
+            failure = None
+        raise ValueError(f"Lifted compiler preflight error: {failure or f'worker exit {result.returncode}'}.")
+
+
+def link_toolchain_identity(tools, env):
+    names = ("ClangCl", "LldLink", "LlvmLib")
+    executables = {key: digest(tools[key]) for key in names if key in tools}
+    files = {}
+    for key, sentinels in (("INCLUDE", ("vcruntime.h", "yvals_core.h", "Windows.h", "corecrt.h")),
+                           ("LIB", ("libcmt.lib", "libcpmt.lib", "libvcruntime.lib", "oldnames.lib", "kernel32.lib", "ucrt.lib", "libucrt.lib"))):
+        for path in map(Path, env[key].split(os.pathsep)):
+            for name in sentinels:
+                sentinel = path / name
+                if sentinel.is_file():
+                    files[str(sentinel)] = digest(sentinel)
+    if "SdkBin" in tools:
+        for name in ("rc.exe", "mt.exe"):
+            path = tools["SdkBin"] / name
+            executables[name] = digest(path)
+    record = {"executables": executables, "files": files,
+              "paths": {key: env[key] for key in ("INCLUDE", "LIB", "LIBPATH")}}
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
 def install_from_source(source, dest, descriptor, backend, stop_after_link=False):
     source, dest, descriptor = source.resolve(), dest.resolve(), descriptor.resolve()
     if source.is_dir() and dest.is_relative_to(source):
@@ -386,6 +437,12 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
         if any(path.name not in allowed for path in dest.iterdir()):
             raise ValueError("Choose a new directory or resume a source installation.")
     dest.mkdir(parents=True,exist_ok=True)
+    source_root = Path(__file__).resolve().parents[1]
+    env = native_environment(tools, temp_dir=dest / ".tmp")
+    print("Checking the portable compiler and linker with the lifted-code headers.", flush=True)
+    backend.check_cancel()
+    verify_lifted_toolchain(tools, env, dest / "logs")
+    toolchain_id = link_toolchain_identity(tools, env)
     print("[STAGE 1/6] Verify Game Data", flush=True)
     info=backend.validate(source)
     identity={key:str(value) for key,value in tools.items()}
@@ -416,7 +473,6 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     shaders=dest/"shaders"
     audit=dest/"audit"
     audit.mkdir(exist_ok=True)
-    source_root=Path(__file__).resolve().parents[1]
     exe_fs=game["exefs"]
     content=game["content"]
     if info["kind"] == "dump":
@@ -425,7 +481,6 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     from preflight import generate_manifest
     manifest = audit / "module-map.csv"
     generate_manifest(Path(exe_fs), backend.MODULES, manifest)
-    env = native_environment(tools, temp_dir=dest / ".tmp")
     jobs = safe_compile_jobs()
     native_jobs = safe_native_jobs()
     print(f"Parallel compilation limits: {jobs} CPU-shard job(s), {native_jobs} runtime job(s).", flush=True)
@@ -433,7 +488,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     checkpoints = dest / "checkpoints.json"
     records = json.loads(checkpoints.read_text(encoding="utf-8")) if checkpoints.is_file() else {}
 
-    def work(title, args, outputs, cwd=source_root, dependencies=(), tools_source=(), object_outputs=False):
+    def work(title, args, outputs, cwd=source_root, dependencies=(), tools_source=(), object_outputs=False, native_toolchain=False):
         def identities():
             files = list(outputs)
             if object_outputs:
@@ -471,6 +526,8 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
         backend.check_idle()
         invocation = {"command": list(map(str, args[:-2] if "--cancel" in args else args)),
                       "dependencies": {str(path): digest(path) for path in (*dependencies, *tools_source)}}
+        if native_toolchain:
+            invocation["toolchain"] = toolchain_id
         previous = records.get(title)
         if previous and previous.get("invocation") == invocation:
             actual = identities()
@@ -499,13 +556,17 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
          [cpu_receipt, cpu/"module_table.inc"], dependencies=[manifest],
          tools_source=[source_root/"launcher"/CPU, source_root/"scripts/build_lifted_r3.py",
                        source_root/"tools/lift_profile.py",
-                       source_root/"tools/nxrecomp_bootstrap.py"], object_outputs=True)
+                       source_root/"tools/nxrecomp_bootstrap.py"], object_outputs=True, native_toolchain=True)
     print("[STAGE 4/6] Compile Runtime", flush=True)
     native_args = [tools["PowerShell"],"-NoProfile","-ExecutionPolicy","Bypass","-File",
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
                    "-GraphicsSources",tools["Graphics"],"-Validator",tools["Validator"],"-ClangCl",tools["ClangCl"],
                    "-ExeFs",exe_fs,"-CpuOutput",cpu,"-Output",linked,"-Python",sys.executable,
-                   "-ParallelJobs",str(native_jobs)]
+                   "-ParallelJobs",str(native_jobs), "-ToolchainIdentity", toolchain_id,
+                   "-LldLink", tools.get("LldLink", tools["ClangCl"].with_name("lld-link.exe")),
+                   "-LlvmLib", tools.get("LlvmLib", tools["ClangCl"].with_name("llvm-lib.exe"))]
+    if "SdkBin" in tools:
+        native_args.extend(["-SdkBin", tools["SdkBin"]])
     if "Nasm" in tools:
         native_args.extend(["-Nasm", tools["Nasm"]])
     if "Glslang" in tools:
@@ -518,7 +579,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                         source_root/"resources/windows/xc3.rc", source_root/"assets/branding/ouroboros.ico"]
     runtime_sources += sorted((source_root/"tools").glob("patch_*.py"))
     work("Compile the generic runtime and link the new executable", native_args, [compiled,encoder],
-         dependencies=[cpu_receipt, cpu/"module_table.inc"], tools_source=runtime_sources)
+         dependencies=[cpu_receipt, cpu/"module_table.inc"], tools_source=runtime_sources, native_toolchain=True)
     work("Expand and independently audit packed relocations", [sys.executable,"-B",source_root/"tools/m4_relocations.py",
          "--exefs",exe_fs,"--loader",tools["NsoReader"],"--manifest",manifest,
          "--output",audit/"relr.tsv","--link-map",audit/"link-map.csv"], [audit/"relr.tsv",audit/"link-map.csv"],

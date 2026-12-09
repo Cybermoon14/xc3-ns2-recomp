@@ -2,6 +2,12 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.1.1-preview] — Release candidate
+
+- Fix installer selection of an incompatible newer MSVC STL with the pinned Clang 19.1.7 compiler. Use an installed or officially provisioned MSVC 14.44 toolset alongside newer Visual Studio installations.
+- Run a lifted-style C++20 compile and Windows x64 link check with the selected dependencies before preparing game data. Keep previously prepared data available when retrying.
+- Include the fatal compiler message and sanitized toolchain diagnostics, and stop scheduling shards after repeated identical fatal errors.
+
 ## [0.1.0-preview] — Initial Public Source Preparation (2026-12-08)
 
 ### Added

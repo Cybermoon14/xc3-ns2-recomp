@@ -335,7 +335,7 @@ Write-Output 'PARTIAL_LAYOUT_REJECTED_OK'
                                capture_output=True, text=True, timeout=15)
             self.assertEqual(r.returncode, 0, msg=f"{rel} failed under -I -B:\n{r.stderr}")
 
-    def test_16_cmake_relocation_guard_resets_only_mismatched_cache(self):
+    def test_16_cmake_cache_refresh_only_for_mismatched_source_or_toolchain(self):
         ps_script = str(ROOT / "launcher/build_native.ps1")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -345,10 +345,14 @@ Write-Output 'PARTIAL_LAYOUT_REJECTED_OK'
             src_new.mkdir(parents=True)
             b_same = root / "build_same"
             b_moved = root / "build_moved"
-            for b, cached_src in ((b_same, src_new), (b_moved, src_old)):
+            b_old_tools = root / "build_old_tools"
+            for b, cached_src in ((b_same, src_new), (b_moved, src_old), (b_old_tools, src_new)):
                 (b / "CMakeFiles").mkdir(parents=True)
                 (b / "CMakeFiles/rules.ninja").write_text("rules", encoding="utf-8")
                 (b / "nxrt.lib").write_text("lib", encoding="utf-8")
+                (b / ".ouroboros-native-toolchain").write_text(
+                    "old" if b == b_old_tools else "current", encoding="ascii"
+                )
                 (b / "CMakeCache.txt").write_text(
                     f"CMAKE_HOME_DIRECTORY:INTERNAL={cached_src.as_posix()}\n",
                     encoding="utf-8",
@@ -357,19 +361,22 @@ Write-Output 'PARTIAL_LAYOUT_REJECTED_OK'
 $tokens = $null; $errs = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile('{ps_script.replace("'", "''")}', [ref]$tokens, [ref]$errs)
 if ($errs.Count -gt 0) {{ throw "PS parse errors: $($errs | Out-String)" }}
-foreach ($fn in $ast.EndBlock.Statements | Where-Object {{ $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Clear-StaleCMakeCacheIfRelocated' }}) {{
+foreach ($fn in $ast.EndBlock.Statements | Where-Object {{ $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Get-FreshCMakeArgument' }}) {{
     . ([ScriptBlock]::Create($fn.Extent.Text))
 }}
-Clear-StaleCMakeCacheIfRelocated -BuildDir '{str(b_same).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}'
-Clear-StaleCMakeCacheIfRelocated -BuildDir '{str(b_moved).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}'
+$ToolchainIdentity = 'current'
+$same = @(Get-FreshCMakeArgument -BuildDir '{str(b_same).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}')
+$moved = @(Get-FreshCMakeArgument -BuildDir '{str(b_moved).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}')
+$oldTools = @(Get-FreshCMakeArgument -BuildDir '{str(b_old_tools).replace("'", "''")}' -SourceDir '{str(src_new).replace("'", "''")}')
+if ($same.Count -ne 0 -or ($moved -join ' ') -ne '--fresh' -or ($oldTools -join ' ') -ne '--fresh') {{ exit 1 }}
 """
             r = subprocess.run([self._ps_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
                                capture_output=True, text=True, timeout=15)
             self.assertEqual(r.returncode, 0, msg=r.stdout + r.stderr)
             self.assertTrue((b_same / "CMakeCache.txt").is_file())
             self.assertTrue((b_same / "CMakeFiles/rules.ninja").is_file())
-            self.assertFalse((b_moved / "CMakeCache.txt").exists())
-            self.assertFalse((b_moved / "CMakeFiles").exists())
+            self.assertTrue((b_moved / "CMakeCache.txt").is_file())
+            self.assertTrue((b_moved / "CMakeFiles").is_dir())
             self.assertTrue((b_moved / "nxrt.lib").is_file())
 
     def test_17_shader_batch_totals_and_parallel_job_bounds(self):

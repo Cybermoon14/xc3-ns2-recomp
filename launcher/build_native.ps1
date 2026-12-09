@@ -13,6 +13,10 @@ param(
     [string]$Nasm,
     [string]$Python,
     [string]$Glslang,
+    [string]$LldLink,
+    [string]$LlvmLib,
+    [string]$SdkBin,
+    [string]$ToolchainIdentity,
     [string]$VerifiedGenericRuntime,
     [int]$ParallelJobs = 0,
     [switch]$ProfileInstrumentation,
@@ -23,21 +27,27 @@ if ($ParallelJobs -le 0) {
     $ParallelJobs = [Math]::Min(6, [Math]::Max(2, [int]([Environment]::ProcessorCount / 2)))
 }
 
-function Clear-StaleCMakeCacheIfRelocated {
+function Get-FreshCMakeArgument {
     param([string]$BuildDir, [string]$SourceDir)
     $cache = Join-Path $BuildDir 'CMakeCache.txt'
     if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { return }
     $expected = (Resolve-Path -LiteralPath $SourceDir).Path.Replace('\', '/').TrimEnd('/')
     $line = Select-String -LiteralPath $cache -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' | Select-Object -First 1
-    if ($null -eq $line) { return }
-    $actual = $line.Matches[0].Groups[1].Value.Trim().Replace('\', '/').TrimEnd('/')
-    if (![string]::Equals($actual, $expected, [System.StringComparison]::OrdinalIgnoreCase)) {
-        Write-Host "Resetting stale CMake cache in $BuildDir (source moved from '$actual' to '$expected')."
-        Remove-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
-        $cmakeFiles = Join-Path $BuildDir 'CMakeFiles'
-        if (Test-Path -LiteralPath $cmakeFiles) {
-            Remove-Item -LiteralPath $cmakeFiles -Recurse -Force -ErrorAction SilentlyContinue
-        }
+    $stamp = Join-Path $BuildDir '.ouroboros-native-toolchain'
+    $sourceChanged = $null -eq $line -or $line.Matches[0].Groups[1].Value.Trim().Replace('\', '/').TrimEnd('/') -ine $expected
+    $toolchainChanged = $ToolchainIdentity -and (
+        !(Test-Path -LiteralPath $stamp -PathType Leaf) -or
+        (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $ToolchainIdentity
+    )
+    if ($sourceChanged -or $toolchainChanged) {
+        Write-Host "Refreshing the local CMake cache because its source or toolchain identity changed."
+        '--fresh'
+    }
+}
+
+function Write-NativeToolchainStamp([string]$BuildDir) {
+    if ($ToolchainIdentity) {
+        Set-Content -LiteralPath (Join-Path $BuildDir '.ouroboros-native-toolchain') -Value $ToolchainIdentity -Encoding ASCII
     }
 }
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
@@ -66,7 +76,21 @@ $objects = Join-Path $CpuOutput 'objects'
 $artifactInputs = @($ClangCl,$Validator,$moduleTable,"$objects/build_manifest.json","$ExeFs/sdk","$Media/lib/avcodec.lib","$SdkExtraLifter/nxrecomp")
 if ($ConfigureOnly) { $artifactInputs = $artifactInputs | Where-Object { $_ -notlike '*build_manifest.json' } }
 foreach($p in $artifactInputs) { if (!(Test-Path -LiteralPath $p)) { throw "Missing verified build input: $p" } }
-$common = @('-G','Ninja',"-DCMAKE_C_COMPILER=$ClangCl","-DCMAKE_CXX_COMPILER=$ClangCl",'-DCMAKE_BUILD_TYPE=Release')
+if (!$LldLink) { $LldLink = Join-Path (Split-Path -Parent $ClangCl) 'lld-link.exe' }
+if (!$LlvmLib) { $LlvmLib = Join-Path (Split-Path -Parent $ClangCl) 'llvm-lib.exe' }
+foreach ($tool in $LldLink, $LlvmLib) {
+    if (!(Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Missing selected LLVM build tool: $tool" }
+}
+# CMake writes these values into scripts, where Windows backslashes can be escapes.
+$common = @('-G','Ninja',
+    "-DCMAKE_C_COMPILER:FILEPATH=$($ClangCl.Replace('\', '/'))",
+    "-DCMAKE_CXX_COMPILER:FILEPATH=$($ClangCl.Replace('\', '/'))",
+    "-DCMAKE_LINKER:FILEPATH=$($LldLink.Replace('\', '/'))",
+    "-DCMAKE_AR:FILEPATH=$($LlvmLib.Replace('\', '/'))",'-DCMAKE_BUILD_TYPE=Release')
+if ($SdkBin) {
+    $sdk = $SdkBin.Replace('\', '/')
+    $common += "-DCMAKE_RC_COMPILER:FILEPATH=$sdk/rc.exe","-DCMAKE_MT:FILEPATH=$sdk/mt.exe"
+}
 & (Join-Path $repo "tools/prepare_m6_deps.ps1") -Output $GraphicsSources -VerifyOnly
 $vendorSources = @()
 foreach($name in 'SDL3','VULKAN_HEADERS','VMA','VOLK','IMGUI','ZSTD') {
@@ -80,9 +104,10 @@ $nxrtArgs = @('-S',"$nxrt/runtime",'-B',$generic,
     "-DNXRT_VORBIS_INCLUDE=$Media/include","-DNXRT_VORBIS_LIB=$Media/lib/vorbis.lib","-DNXRT_OGG_LIB=$Media/lib/ogg.lib")
 if ($Nasm) { $nxrtArgs += "-DNXRT_NASM=$Nasm" }
 if (!$VerifiedGenericRuntime) {
-    Clear-StaleCMakeCacheIfRelocated -BuildDir $generic -SourceDir "$nxrt/runtime"
-    & cmake @nxrtArgs @common @vendorSources
+    $fresh = @(Get-FreshCMakeArgument -BuildDir $generic -SourceDir "$nxrt/runtime")
+    & cmake @fresh @nxrtArgs @common @vendorSources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-NativeToolchainStamp $generic
     if ($ConfigureOnly) { exit 0 }
     & cmake --build $generic --target nxrt nxrt_gfx --parallel $ParallelJobs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -106,9 +131,10 @@ if ($ProfileInstrumentation) {
     if (!(Test-Path -LiteralPath $profileRuntime -PathType Leaf)) { throw "The selected clang-cl has no profiling runtime." }
     $settings += @("-DOUROBOROS_R3_PGO_GEN=ON", "-DLLVM_PROFILE_RT=$profileRuntime")
 }
-Clear-StaleCMakeCacheIfRelocated -BuildDir $native -SourceDir "$repo/runtime/windows_native"
-& cmake @settings @common
+$fresh = @(Get-FreshCMakeArgument -BuildDir $native -SourceDir "$repo/runtime/windows_native")
+& cmake @fresh @settings @common
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-NativeToolchainStamp $native
 & cmake --build $native --target xc3 --parallel $ParallelJobs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # This codec helper has no game inputs. Build it locally with the pinned source.
@@ -118,7 +144,7 @@ New-Item -ItemType Directory -Path $textureTools -Force | Out-Null
 $textureTools = (Resolve-Path -LiteralPath $textureTools).Path
 Push-Location -LiteralPath $textureTools
 try {
-    & $ClangCl /nologo /std:c++20 /O2 /EHsc /LD "/I$textureSource" "$repo/tools/r6_bc7_bridge.cpp" "$textureSource/bc7e_cpp.cpp" '/Fe:r8_bc7.dll'
+    & $ClangCl /nologo /std:c++20 /O2 /EHsc /LD "/clang:--ld-path=$LldLink" "/I$textureSource" "$repo/tools/r6_bc7_bridge.cpp" "$textureSource/bc7e_cpp.cpp" '/Fe:r8_bc7.dll'
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Copy-Item -LiteralPath "$nxrt/tools/textures/licenses/LICENSE.bc7enc_rdo" -Destination $textureTools
 } finally {

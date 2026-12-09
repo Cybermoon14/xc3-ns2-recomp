@@ -371,6 +371,12 @@ def export_diagnostics(root,path):
     return {"exported":True}
 
 
+def installation_diagnostics(installation, release, stage):
+    from installation_diagnostics import diagnostics
+    return diagnostics(installation, release, stage)
+
+
+
 def clean_install(source,destination,toolchain,stop_after_link=False):
     import clean_install
     return clean_install.install_from_source(source,destination,toolchain,sys.modules[__name__],stop_after_link)
@@ -379,6 +385,8 @@ def clean_install(source,destination,toolchain,stop_after_link=False):
 def verify_toolchain(descriptor):
     import clean_install
     tools = clean_install.verify_toolchain(descriptor.resolve(strict=True))
+    with tempfile.TemporaryDirectory(prefix="ouroboros-toolchain-") as directory:
+        clean_install.verify_lifted_toolchain(tools, clean_install.native_environment(tools), Path(directory))
     return {"ready": True, "components": sorted(tools)}
 
 
@@ -397,10 +405,11 @@ def main():
         "verify":("installation","release"),
         "repair":("installation","release"),
         "diagnostics":("installation","output"),
+        "install-diagnostics":("installation","release","stage"),
     }.items():
         sub=cmd.add_parser(key)
         for arg in args:
-            sub.add_argument(arg,type=str if arg in ('profile','operation') else Path)
+            sub.add_argument(arg,type=str if arg in ('profile','operation','stage') else Path)
         if key=="build-install":
             sub.add_argument("--stop-after-link", action="store_true", help="Save the audited native build without publishing an installation.")
     ns=cli.parse_args()
@@ -410,7 +419,7 @@ def main():
              "saves":lambda root,op,selection:manage_saves(managed(root,MARKER),op,selection),
              "remove-artwork":lambda root,profile:remove_artwork(managed(root,MARKER),profile),
              "verify":check_installation,"repair":lambda root,release:check_installation(root,release,repair=True),
-             "diagnostics":export_diagnostics}[ns.action]
+             "diagnostics":export_diagnostics, "install-diagnostics":installation_diagnostics}[ns.action]
         global cancellation
         cancellation=ns.cancel
         check_cancel()
