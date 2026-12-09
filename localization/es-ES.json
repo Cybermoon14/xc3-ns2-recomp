@@ -444,5 +444,6 @@
   "Recovery required": "Se requiere recuperación",
   "verified": "verificado",
   "incomplete": "incompleto",
-  "no managed files changed": "no se modificaron archivos del lanzador"
+  "no managed files changed": "no se modificaron archivos del lanzador",
+  "An older or equal version cannot replace this launcher.": "Una versión anterior o igual no puede sustituir este lanzador."
 }

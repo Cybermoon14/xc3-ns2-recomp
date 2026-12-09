@@ -104,6 +104,7 @@ public partial class MainWindow
         ["bad_signature"] = "The update signature could not be verified.",
         ["incorrect_hash"] = "The downloaded update did not match its verified hash.",
         ["different_base"] = "The update does not match this launcher. Use the official full package.",
+        ["downgrade_blocked"] = "An older or equal version cannot replace this launcher.",
         ["insufficient_space"] = "Free more space on the launcher drive and try again.",
         ["game_running"] = "Close the game before updating.",
         ["update_busy"] = "Another update operation is running.",

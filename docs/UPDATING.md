@@ -2,11 +2,11 @@
 
 ## Move from v0.1.0-preview or v0.1.1-preview
 
-1. Close the game and the old launcher.
+1. Close the game and the old launcher. Keep your current game folder and its dependency paths in place.
 2. Verify the new portable ZIP against the SHA-256 published with that release.
 3. Extract the complete ZIP to a **new launcher folder**. Keep the previous launcher folder until the new launcher has been verified. Some existing toolchain receipts use absolute paths to that old folder.
 4. Open the new launcher. It reads the existing per-user selected installation. If needed, select the same installation under **Installation** and use its existing descriptor. Keep the location of your prepared game files.
-5. Open **Diagnostics** and verify the installation. The original NUP does not need to be extracted again. A playable native build keeps its existing saves, settings, mods and caches.
+5. Open **Diagnostics** and verify the installation. An installation whose existing descriptor and artifacts pass verification can be adopted in place. This change in launcher version does not rewrite the source receipt or invalidate prepared data, object receipts, shader caches or toolchain fingerprints. If actual compatibility or integrity checks fail, use the documented repair or resume path to rebuild only affected artifacts.
 
 ## Check for future previews
 
@@ -14,7 +14,7 @@ The **Updates** page checks the official GitHub releases feed without a GitHub a
 
 A signed, compatible release can offer a small changed-file ZIP and an optionally larger full ZIP. Both list their size before confirmation. The full ZIP is also available for manual recovery if the local base fails verification. Release notes are displayed as plain text.
 
-This candidate has no trusted production signing key. Discovery and manual migration are available. Executable replacement stays disabled until a manually installed launcher ships an approved public key and the release publishes a matching signature.
+The previous preview launchers have no updater. Once a manually installed launcher contains the approved production public key, it can verify future signed releases. An unsigned or untrusted candidate supports discovery and manual migration while preventing executable replacement.
 
 ## Recovery
 

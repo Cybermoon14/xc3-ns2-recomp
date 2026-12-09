@@ -444,5 +444,6 @@
   "Recovery required": "Recovery required",
   "verified": "verified",
   "incomplete": "incomplete",
-  "no managed files changed": "no managed files changed"
+  "no managed files changed": "no managed files changed",
+  "An older or equal version cannot replace this launcher.": "An older or equal version cannot replace this launcher."
 }

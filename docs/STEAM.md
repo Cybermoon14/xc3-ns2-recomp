@@ -6,4 +6,4 @@ The shortcut starts Project Ouroboros through the lightweight verified launch mo
 
 The update preserves other shortcuts and fields. A local backup called shortcuts.ouroboros-backup.vdf is stored beside the account's shortcuts database. A damaged or unsupported database is left untouched. The launcher never reads login records or authentication material.
 
-The standard non-Steam shortcut entry makes the game available to Steam's library, and the embedded Ouroboros icon is used. Actual Steam Input and Big Picture behavior still needs a user test. No external artwork service is used.
+The standard non-Steam shortcut entry makes the game available to Steam's library, and the embedded Ouroboros icon is used. Actual Steam Input and Big Picture behavior still needs a user test. No external artwork service is used. [Manual release checklist](STEAM_MANUAL_VALIDATION.md)

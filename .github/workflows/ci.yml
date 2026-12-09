@@ -54,7 +54,7 @@ jobs:
           python -B -c "
           import pathlib, re, sys
           root = pathlib.Path('.')
-          forbidden_ext = {'.nup','.nsp','.nsz','.xci','.xcz','.nca','.nso','.npdm','.keys','.sav','.exe','.dll','.spv','.pack','.obj','.profdata','.ard','.arh','.7z'}
+          forbidden_ext = {'.nup','.nsp','.nsz','.xci','.xcz','.nca','.nso','.npdm','.keys','.pk8','.sav','.exe','.dll','.spv','.pack','.obj','.profdata','.ard','.arh','.7z'}
           secret_re = re.compile(r'(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|C:[\\\\/]Users[\\\\/]User[\\\\/]|\\\\\.codex\\\\)', re.I)
           errors = []
           for p in root.rglob('*'):

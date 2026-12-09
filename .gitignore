@@ -33,6 +33,7 @@
 *.key
 *.pfx
 *.p12
+*.pk8
 
 # Generated lifted C++, compiled objects, shaders, and native binaries
 *.exe
@@ -80,6 +81,10 @@ credentials.json
 # Build tool and IDE artifacts
 launcher/bin/
 launcher/obj/
+/scripts/signing/bin/
+/scripts/signing/obj/
+/scripts/signing-tests/bin/
+/scripts/signing-tests/obj/
 .vs/
 .vscode/
 __pycache__/

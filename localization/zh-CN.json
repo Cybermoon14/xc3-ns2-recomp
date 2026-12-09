@@ -444,5 +444,6 @@
   "Recovery required": "需要恢复",
   "verified": "已验证",
   "incomplete": "未完成",
-  "no managed files changed": "启动器文件未更改"
+  "no managed files changed": "启动器文件未更改",
+  "An older or equal version cannot replace this launcher.": "旧版或同版本无法替换此启动器。"
 }

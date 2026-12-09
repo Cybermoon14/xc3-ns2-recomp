@@ -444,5 +444,6 @@
   "Recovery required": "復旧が必要",
   "verified": "検証済み",
   "incomplete": "未完了",
-  "no managed files changed": "管理対象ファイルに変更はありません"
+  "no managed files changed": "管理対象ファイルに変更はありません",
+  "An older or equal version cannot replace this launcher.": "同じバージョンまたは以前のバージョンに置き換えることはできません。"
 }

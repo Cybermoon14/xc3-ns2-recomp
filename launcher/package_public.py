@@ -5,12 +5,16 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import qol_update as updates
 
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
-DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM runtime-defaults".split())
+DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION runtime-defaults".split())
 TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
@@ -66,7 +70,8 @@ def source_file(path):
     return prefix=="tools" and path.stem in TOOLS
 
 
-def package(release,export,archive,portable_toolchain=None):
+def package(release,export,archive,portable_toolchain=None,version="0.1.2-preview"):
+    updates.version_key(version)
     if export.exists() or archive.exists():
         raise ValueError("Select a new source export and archive path.")
     tracked=subprocess.check_output(["git","-C",str(ROOT),"ls-files","-z"]).decode("utf-8").split("\0")
@@ -107,12 +112,12 @@ def package(release,export,archive,portable_toolchain=None):
         pdb.unlink()
     for path in release.rglob("*"):
         if path.name.casefold() in {PRIVATE_HANDOFF,"xc3.exe","launcher.paths.json","launcher.user.json","boot.log","relr.tsv","toolchain.local.json","vcruntime.h","windows.h","kernel32.lib","libcmt.lib"} or path.suffix.lower() in {
-            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".pdb",".keys",".7z"
+            ".nup",".xci",".nsp",".nca",".ard",".arh",".spv",".pack",".sav",".obj",".profdata",".pdb",".keys",".pk8",".7z"
         }:
             raise ValueError(f"Unexpected public package entry: {path.name}")
     head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"]).decode("utf-8",errors="replace").strip()
     summary={
-        "launcher_version":"0.1.2-preview",
+        "launcher_version":version,
         "source_commit":head,
         "scope":"self-contained Windows preview with portable toolchain",
         "default_language":"en-US",
@@ -122,12 +127,12 @@ def package(release,export,archive,portable_toolchain=None):
         "includes_proprietary_microsoft_sdk":False,
         "auto_updater_enabled":False,
         "integrated_updater":True,
-        "production_signing_configured":False,
+        "production_signing_configured":bool(updates.TRUSTED_KEYS),
         "clean_installation_approved":False,
     }
     (release/"BUILD_INFO.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")
     quickstart_txt = (
-        "Project Ouroboros — XC3 NS2 Recomp (v0.1.2-preview Windows x64)\n"
+        f"Project Ouroboros — XC3 NS2 Recomp (v{version} Windows x64)\n"
         "Beyond the limits of Aionios.\n\n"
         "IMPORTANT — BRING YOUR OWN GAME\n"
         "This package does NOT include Xenoblade Chronicles 3, game dumps, ROMs, keys, or shaders.\n"
@@ -177,7 +182,8 @@ def package(release,export,archive,portable_toolchain=None):
     with zipfile.ZipFile(archive) as bundle:
         if bundle.testzip() is not None or len(bundle.namelist())!=len(files)+1:
             raise ValueError("Archive integrity validation failed.")
-    archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest()
+    with archive.open("rb") as stream:
+        archive_sha256=hashlib.file_digest(stream,"sha256").hexdigest()
     print(json.dumps({"source_commit":head,"packaged_entries":len(files)+1,"archive_bytes":archive.stat().st_size,"archive_sha256":archive_sha256}))
 
 
@@ -187,5 +193,6 @@ if __name__=="__main__":
     cli.add_argument("export",type=Path)
     cli.add_argument("archive",type=Path)
     cli.add_argument("--portable-toolchain",type=Path,default=None)
+    cli.add_argument("--version", default="0.1.2-preview")
     args=cli.parse_args()
-    package(args.release,args.export,args.archive,args.portable_toolchain)
+    package(args.release,args.export,args.archive,args.portable_toolchain,args.version)

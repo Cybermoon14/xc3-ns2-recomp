@@ -7,6 +7,8 @@ All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented h
 - Check compatible published previews from the Updates page. Startup checks are optional.
 - Add signed, transactional launcher updates with verified incremental packages, startup confirmation and rollback. Executable replacement needs an approved publisher key. Use the separate-folder migration until signing is configured.
 - Add, update or remove the standard Ouroboros Steam shortcut from the Home page, with explicit approval and per-account backup.
+- Add an owner-operated release signing workflow with an encrypted local vault, approved public-key pinning, and pre- and post-signing package verification.
+- Reject an equal or older version again immediately before file replacement.
 - Include localized update and Steam controls and sanitized diagnostics. Preserve prepared installations and the v0.1.1 toolchain correction.
 
 ## [0.1.1-preview] — Release candidate

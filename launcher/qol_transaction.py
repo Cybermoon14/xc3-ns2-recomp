@@ -441,7 +441,12 @@ def update_helper(root, pid, keys=None, wait=wait_launcher, start=start_launcher
                 raise U.UpdateError("game_running")
             if running(EXE):
                 raise U.UpdateError("launcher_busy")
-            _, asset = load_plan(journal, keys)
+            data, asset = load_plan(journal, keys)
+            current = U.version_key(installed(journal.root))
+            if U.version_key(data["version"]) <= current:
+                raise U.UpdateError("downgrade_blocked")
+            if U.version_key(journal.data["base"]) != current:
+                raise U.UpdateError("different_base")
             changed = validate_changes(journal, asset)
             if operations(journal.root, asset) != changed:
                 raise U.UpdateError("different_base")
