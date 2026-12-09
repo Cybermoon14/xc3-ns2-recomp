@@ -23,7 +23,9 @@ RELEASES = f"https://github.com/{REPO}/releases"
 MANIFEST = "ouroboros-update-v1.json"
 SIGNATURE = "ouroboros-update-v1.sig"
 UPDATER = "0.1.2-preview"
-TRUSTED_KEYS = {}  # Release engineering fills key ID -> (base64 RSA modulus, exponent).
+TRUSTED_KEYS = {
+    'ouroboros-43d15f7e6d803843131bc680': ('w/aussvGQ6beov0aKx5VX0OibS3VsYVSMpfAN5vUuEc1HJpHYODuS4cchgoINemx9sa2sMr/GP1XGnA+LKLae9d2VOQhj40iKwdJmKSW/O2UAUHPiZhjXAg12RsL0JYAFoXzxzd8aZT7U6oyBOjnkJx5OjaenVeE+b+3Bz9oHaEisPT8wOOJUCCMd22k3np3mnQAtPN7d7wU/38mMchllJQAI4BiKWA4kV70z9HNp+Ao0tSMJauWPVpO3gwZK/l9gZYhpSRon0n3VduKXtvDHZpL8Z2AE9ndnBdh5WeUzinDOqxPANUrvmDRPsir6HlhjOfUr41dKzIhXV1GFaGy2VvhOGqdKDRG7OJN/ZtJ39wuaHMLlptd2iw+82/4UrhVLmF7C+jw3p+NK7Rh9a9FbNYwAezuMAJX/RYETON8t4ERGEAqbi3CmLAekrZTY6WIlETP9vG3+wcJOX2kF8x8Z5mfDBnZmaf8YkqU/8hmSqFmLpsHVN17OhANrFobldU1', 'AQAB'),
+}
 MAX_META = 4 * 1024**2
 MAX_ASSET = 1024**3
 HEX = re.compile(r"[0-9a-f]{64}\Z")
