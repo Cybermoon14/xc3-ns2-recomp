@@ -2,6 +2,13 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.1.2-preview] — Launcher and quality of life candidate
+
+- Check compatible published previews from the Updates page. Startup checks are optional.
+- Add signed, transactional launcher updates with verified incremental packages, startup confirmation and rollback. Executable replacement needs an approved publisher key. Use the separate-folder migration until signing is configured.
+- Add, update or remove the standard Ouroboros Steam shortcut from the Home page, with explicit approval and per-account backup.
+- Include localized update and Steam controls and sanitized diagnostics. Preserve prepared installations and the v0.1.1 toolchain correction.
+
 ## [0.1.1-preview] — Release candidate
 
 - Fix installer selection of an incompatible newer MSVC STL with the pinned Clang 19.1.7 compiler. Use an installed or officially provisioned MSVC 14.44 toolset alongside newer Visual Studio installations.

@@ -5,7 +5,7 @@ Project Ouroboros separates the **redistributable Windows frontend/tooling** fro
 ## High-Level Layers
 
 1. **WPF Graphical Launcher (`launcher/`):**
-   - Native `.NET 10` / WPF desktop application with a dark `WindowChrome` shell, 11 dedicated screens, embedded vector icons (`Icons.cs`), and shared `nxrt.ini` / `controls.ini` configuration binding (`RuntimeConfig.cs`).
+   - Native `.NET 10` / WPF desktop application with a dark `WindowChrome` shell, 12 dedicated screens, embedded vector icons (`Icons.cs`), and shared `nxrt.ini` / `controls.ini` configuration binding (`RuntimeConfig.cs`).
    - Uses `Locale.cs` and embedded UTF-8 catalogs (`localization/*.json`) with English (`en-US`) as the unconditional fresh-install default.
    - Idle CPU usage is event-driven (`0%` polling while the game runs).
 2. **Local Preparation & Maintenance Worker (`launcher/backend.py`, `clean_install.py`, `build_*.py`, `tools/`):**
@@ -21,6 +21,12 @@ Project Ouroboros separates the **redistributable Windows frontend/tooling** fro
      - **Startup-scoped read-only ARH/ARD synthetic RomFS overlay (`controller_prompts.cpp`)** for Xbox, DualShock 4, and DualSense button prompts with automatic fallback to original Nintendo resources.
      - **Localized in-game `F1` menu & `F10` telemetry HUD (`xc3_play_ui.cpp`)** reading the same UTF-8 catalogs and INI settings as the launcher.
      - **Native Windows branding (`resources/windows/xc3.rc`)** embedding `assets/branding/ouroboros.ico` and version metadata directly into `xc3.exe`.
+
+## Launcher updates and Steam
+
+The WPF Updates page delegates release discovery, staging, and hashing to isolated bundled Python. A verified bootstrap helper takes ownership only after the launcher exits and retains a minimal rollback journal until startup confirmation. Signed manifests limit automatic replacement to managed launcher files. [Migration and rollback](UPDATING.md)
+
+The Home page can manage a standard Steam shortcut for a selected account. The shortcut targets the launcher in a lightweight launch mode that shares its existing executable verification and native launch arguments. [Steam integration](STEAM.md)
 
 ## Configuration & Storage Separation
 

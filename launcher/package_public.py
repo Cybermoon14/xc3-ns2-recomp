@@ -10,13 +10,14 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
-DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES runtime-defaults".split())
+DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM runtime-defaults".split())
 TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
     "launcher/Themes/Colors.xaml", "launcher/Themes/Controls.xaml", "launcher/Themes/Typography.xaml",
-    "launcher/backend.py", "launcher/installation_diagnostics.py", "launcher/win_process.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
+    "launcher/backend.py", "launcher/installation_diagnostics.py", "launcher/win_process.py",
+    "launcher/qol_cli.py", "launcher/qol_update.py", "launcher/qol_transaction.py", "launcher/qol_steam.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
     "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py",
     "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1", "launcher/msvc_toolset.ps1",
     "launcher/assemble_portable_toolchain.ps1",
@@ -44,7 +45,7 @@ def source_file(path):
     if path.as_posix() in (
         "tests/test_launcher_r7.py","tests/test_standalone_r8.py","tests/test_premium_launcher.py",
         "tests/test_controller_prompts.py","tests/test_tools.py","tests/test_locale_and_portable.py",
-        "tests/test_object_cache_and_pipeline.py", "tests/test_community_installation.py",
+        "tests/test_object_cache_and_pipeline.py", "tests/test_community_installation.py", "tests/test_launcher_qol.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",
@@ -57,7 +58,7 @@ def source_file(path):
     if prefix in ("runtime","localization","licenses",".github","assets","resources"):
         return True
     if prefix=="launcher":
-        if len(path.parts)==2 and path.name not in ("package_public.py",):
+        if len(path.parts)==2 and path.name not in ("package_public.py", "package_qol.py"):
             return True
         return len(path.parts)==3 and path.parts[1]=="Themes"
     if prefix=="docs":
@@ -111,7 +112,7 @@ def package(release,export,archive,portable_toolchain=None):
             raise ValueError(f"Unexpected public package entry: {path.name}")
     head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"]).decode("utf-8",errors="replace").strip()
     summary={
-        "launcher_version":"0.1.1-preview",
+        "launcher_version":"0.1.2-preview",
         "source_commit":head,
         "scope":"self-contained Windows preview with portable toolchain",
         "default_language":"en-US",
@@ -120,11 +121,13 @@ def package(release,export,archive,portable_toolchain=None):
         "includes_game_runtime":False,
         "includes_proprietary_microsoft_sdk":False,
         "auto_updater_enabled":False,
+        "integrated_updater":True,
+        "production_signing_configured":False,
         "clean_installation_approved":False,
     }
     (release/"BUILD_INFO.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")
     quickstart_txt = (
-        "Project Ouroboros — XC3 NS2 Recomp (v0.1.1-preview Windows x64)\n"
+        "Project Ouroboros — XC3 NS2 Recomp (v0.1.2-preview Windows x64)\n"
         "Beyond the limits of Aionios.\n\n"
         "IMPORTANT — BRING YOUR OWN GAME\n"
         "This package does NOT include Xenoblade Chronicles 3, game dumps, ROMs, keys, or shaders.\n"
@@ -143,7 +146,7 @@ def package(release,export,archive,portable_toolchain=None):
         "4. Click Install Game. No manual developer tools, PATH edits, or PowerShell commands are required.\n\n"
         "For a previous STL1000 failure, select the same game source and existing destination.\n"
         "The installer reuses verified prepared files and resolves the compatible MSVC 14.44 toolset.\n\n"
-        "Documentation: docs\\QUICKSTART.md, docs\\BUILD.md, docs\\SETTINGS.md, docs\\TROUBLESHOOTING.md\n"
+        "Documentation: docs\\QUICKSTART.md, docs\\UPDATING.md, docs\\STEAM.md, docs\\TROUBLESHOOTING.md\n"
         "Manifest:      DEPENDENCIES.json, BUILD_INFO.json, SHA256SUMS.txt\n"
         "Repository:    https://github.com/Cybermoon14/xc3-ns2-recomp\n"
         "License:       GPL-3.0 (see LICENSE, THIRD_PARTY_NOTICES.md, and licenses\\)\n"

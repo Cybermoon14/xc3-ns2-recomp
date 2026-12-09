@@ -420,6 +420,7 @@ public partial class MainWindow
             strip.Children.Add(tileBorder);
         }
         Page.Children.Add(strip);
+        AddHomeIntegrations();
     }
 
     // ==================== 02. INSTALLATION ====================
@@ -1829,6 +1830,7 @@ public partial class MainWindow
     private void BuildDiagnostics()
     {
         AddPageHeader("Diagnostics", "Verify installation integrity, inspect runtime telemetry, and export redacted diagnostic reports.", "SYSTEM & INTEGRITY");
+        AddUpdateJournal(Page, includeSteam: true);
         var marker = Installed();
         var tel = ReadBootTelemetry();
         var mem = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };

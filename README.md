@@ -11,14 +11,14 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x86--64-0A66C2?style=flat-square" alt="Platform: Windows x86-64">
-  <img src="https://img.shields.io/badge/Release-v0.1.0--preview%20(Prerelease)-1F6FEB?style=flat-square" alt="Release: v0.1.0-preview (Prerelease)">
+  <img src="https://img.shields.io/badge/Release-v0.1.1--preview%20(Prerelease)-1F6FEB?style=flat-square" alt="Release: v0.1.1-preview (Prerelease)">
   <img src="https://img.shields.io/badge/Target%20Version-3.0.0%20(040074F013262001)-8B1E3F?style=flat-square" alt="Target Version: 3.0.0">
   <img src="https://img.shields.io/badge/License-GPL--3.0-2E7D32?style=flat-square" alt="License: GPL-3.0">
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.0-preview">Download Project Ouroboros v0.1.0-preview (Windows x64 Prerelease)</a></strong><br>
-  <sub><code>xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip</code> · SHA-256: <code>6c38f860a0ab8137185c28725ac462f7e9de4db1df8d094a1f5e7e3b0eed72f1</code></sub>
+  <strong><a href="https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.1-preview">Download Project Ouroboros v0.1.1-preview (Windows x64 Prerelease)</a></strong><br>
+  <sub><code>xc3-ns2-recomp-v0.1.1-preview-windows-x64.zip</code> · SHA-256: <code>70c713c56682e18d6915b78cb0a756a74c7d1f4b0c45bbc7671346d83de6e041</code></sub>
 </p>
 
 <p align="center">
@@ -46,9 +46,12 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 - **Target game version:** `3.0.0` (Nintendo Switch 2 Edition)
 - **Program ID:** `040074F013262001`
 - **Platform:** Windows 10 / 11 (`x86-64`)
-- **Latest public release:** [`v0.1.0-preview` (Prerelease)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.0-preview) *(interactive graphical NUP installation and game launch completed by the user on the development system; independent clean-host Windows acceptance and full campaign playthrough remain open)*
+- **Latest public release:** [`v0.1.1-preview` (Prerelease)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.1-preview) *(interactive graphical NUP installation and game launch completed by the user on the development system; independent clean-host Windows acceptance and full campaign playthrough remain open)*
 
 ---
+
+
+The **v0.1.2-preview candidate** adds an Updates page and standard non-Steam shortcuts. Release discovery is optional at startup. The candidate can verify and stage incremental updates and recover failed launcher replacements after publisher signing is configured. Current users can migrate using a separate portable launcher folder and keep their existing game installation. [Updates and migration](docs/UPDATING.md) · [Add to Steam](docs/STEAM.md)
 
 ## Features
 
@@ -90,10 +93,10 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 
 ## Download & Installation
 
-> **[Download Project Ouroboros v0.1.0-preview — Windows x64 (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.0-preview)**  
-> Verify archive SHA-256 against [`SHA256SUMS.txt`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.1.0-preview/SHA256SUMS.txt): `6c38f860a0ab8137185c28725ac462f7e9de4db1df8d094a1f5e7e3b0eed72f1`
+> **[Download Project Ouroboros v0.1.1-preview — Windows x64 (`xc3-ns2-recomp-v0.1.1-preview-windows-x64.zip`)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.1.1-preview)**
+> Verify archive SHA-256 against [`SHA256SUMS.txt`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.1.1-preview/SHA256SUMS.txt): `70c713c56682e18d6915b78cb0a756a74c7d1f4b0c45bbc7671346d83de6e041`
 
-1. **Download and extract the Windows package** (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`) to a folder of your choice.
+1. **Download and extract the Windows package** (`xc3-ns2-recomp-v0.1.1-preview-windows-x64.zip`) to a folder of your choice.
 2. **Open `xc3-launcher.exe`** (English by default; switchable across 5 languages under **Language**).
 3. **Select your authorized Xenoblade Chronicles 3 Switch 2 Edition 3.0.0 NUP** (`Select NUP`, or choose an authorized extracted `exefs + content` folder via `Select folder`).
 4. **Choose the installation destination** (~40 GiB free for NUP preparation, ~8 GiB free for an extracted dump).

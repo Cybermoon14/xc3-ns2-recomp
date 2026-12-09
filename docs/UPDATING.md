@@ -1,0 +1,25 @@
+# Launcher updates and recovery
+
+## Move from v0.1.0-preview or v0.1.1-preview
+
+1. Close the game and the old launcher.
+2. Verify the new portable ZIP against the SHA-256 published with that release.
+3. Extract the complete ZIP to a **new launcher folder**. Keep the previous launcher folder until the new launcher has been verified. Some existing toolchain receipts use absolute paths to that old folder.
+4. Open the new launcher. It reads the existing per-user selected installation. If needed, select the same installation under **Installation** and use its existing descriptor. Keep the location of your prepared game files.
+5. Open **Diagnostics** and verify the installation. The original NUP does not need to be extracted again. A playable native build keeps its existing saves, settings, mods and caches.
+
+## Check for future previews
+
+The **Updates** page checks the official GitHub releases feed without a GitHub account. Checking at startup is optional. A check obtains release metadata. Package downloading requires confirmation, and applying an update restarts the launcher.
+
+A signed, compatible release can offer a small changed-file ZIP and an optionally larger full ZIP. Both list their size before confirmation. The full ZIP is also available for manual recovery if the local base fails verification. Release notes are displayed as plain text.
+
+This candidate has no trusted production signing key. Discovery and manual migration are available. Executable replacement stays disabled until a manually installed launcher ships an approved public key and the release publishes a matching signature.
+
+## Recovery
+
+The updater keeps a durable journal in the launcher directory and backs up only changed managed files. Close other launcher windows and the game before applying or recovering. If applying or starting the replacement fails, the helper restores the previous files. On the next startup an interrupted transaction is recovered before the normal interface opens. Use **Diagnostics** to copy update state, verified hash information and failure codes.
+
+If recovery reports an incomplete rollback, leave the transaction folder intact and open the previous launcher or extract a verified full ZIP to a separate folder. Keep the game folder and all verified toolchain files in place.
+
+Schema 1 covers the launcher. A future update that changes the native runtime, portable bootstrap, or generated-data formats requires separate compatibility rules and may need recompilation.

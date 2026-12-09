@@ -19,7 +19,13 @@ namespace Ouroboros;
 public sealed record LauncherPaths(string Root, string Worker, string Python, string Release, string Media, string Shaders, string Encoder);
 public sealed record LauncherState(string Folder, string? UiLanguage = null, DateTime? LastPlayed = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    int? Language = null);
+    int? Language = null)
+{
+    public bool AutoCheckUpdates { get; init; }
+    public string? LastUpdateCheck { get; init; }
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalPreferences { get; init; }
+}
 public sealed record InstallMarker(string Mode, string Version, string Program, string Exe, string Exe_Sha256, string Media, string Shader_Pack, string Exefs, string Content, string? Encoder = null);
 
 public partial class MainWindow : Window
@@ -27,7 +33,7 @@ public partial class MainWindow : Window
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
     private static readonly string[] Pages =
-        ["Home", "Installation", "Graphics", "Performance", "Controls", "Audio", "Language", "Mods", "Saves", "Diagnostics", "About"];
+        ["Home", "Installation", "Graphics", "Performance", "Controls", "Audio", "Language", "Mods", "Saves", "Updates", "Diagnostics", "About"];
 
     private static readonly RuntimeSetting Prompt =
         new("nxrt.ini", "controls", "button_prompts", "Selected for next launch", "auto", ["auto", "xbox", "ps4", "ps5", "nintendo"]);
@@ -81,6 +87,7 @@ public partial class MainWindow : Window
     private readonly LauncherPaths paths;
     private readonly BitmapSource? banner;
     private readonly string statePath;
+    private readonly Dictionary<string, JsonElement>? additionalPreferences;
     private readonly StringBuilder log = new();
     private Process? game;
     private CancellationTokenSource? operation;
@@ -139,6 +146,9 @@ public partial class MainWindow : Window
         destination = string.IsNullOrWhiteSpace(folder) ? paths.Root : folder;
         language.Select(state?.UiLanguage ?? Locale.FromLegacyIndex(state?.Language));
         lastPlayed = state?.LastPlayed;
+        autoCheckUpdates = state?.AutoCheckUpdates ?? false;
+        lastUpdateCheck = state?.LastUpdateCheck ?? "";
+        additionalPreferences = state?.AdditionalPreferences;
 
         SourceInitialized += (_, _) => ApplyNativeDarkChrome();
         StateChanged += (_, _) => UpdateWindowChromeState();
@@ -154,7 +164,13 @@ public partial class MainWindow : Window
         };
 
         Build();
-        Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; } };
+        Closing += (_, e) =>
+        {
+            if (operation != null) { operation.Cancel(); e.Cancel = true; }
+            if (cancelUpdatePath != null) { CancelUpdate(); e.Cancel = true; }
+        };
+        if (autoCheckUpdates && !languageCheck && flags.Length == 1)
+            ContentRendered += async (_, _) => await CheckUpdates();
 
         if (languageCheck)
             ContentRendered += async (_, _) => await CheckLanguage(flags[3], flags[4]);
@@ -325,6 +341,7 @@ public partial class MainWindow : Window
             ("Language", "08_LANGUAGE.png"),
             ("Mods", "09_MODS.png"),
             ("Saves", "10_SAVES.png"),
+            ("Updates", "13_UPDATES.png"),
             ("Diagnostics", "11_DIAGNOSTICS.png"),
             ("About", "12_ABOUT.png"),
         ];
@@ -498,9 +515,11 @@ public partial class MainWindow : Window
     private string T(string key) => language[key];
     private bool OwnGame => game is { HasExited: false };
     private static bool AnyGame() => Process.GetProcessesByName("xc3").Any(p => { using (p) return !p.HasExited; });
-    private bool Editable => operation == null && !AnyGame();
+    private bool Editable => operation == null && cancelUpdatePath == null && !startingAfterUpdate && !AnyGame();
 
-    private bool Ready => !integrityFault && Installed() is { } m
+    private bool Ready => !integrityFault && IsReady(folder, Installed());
+
+    private static bool IsReady(string folder, InstallMarker? marker) => marker is { } m
         && File.Exists(m.Exe)
         && File.Exists(Path.Combine(m.Exefs, "main.npdm"))
         && File.Exists(Path.Combine(m.Content, "aoc", "010074f013263009", "romfs", "bf3.ard"))
@@ -664,6 +683,7 @@ public partial class MainWindow : Window
             case "Language": BuildLanguage(); break;
             case "Mods": BuildMods(); break;
             case "Saves": BuildSaves(); break;
+            case "Updates": BuildUpdates(); break;
             case "Diagnostics": BuildDiagnostics(); break;
             case "About": BuildAbout(); break;
         }
@@ -697,7 +717,12 @@ public partial class MainWindow : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-            RuntimeConfig.AtomicText(statePath, JsonSerializer.Serialize(new LauncherState(folder, language.Code, lastPlayed)));
+            RuntimeConfig.AtomicText(statePath, JsonSerializer.Serialize(new LauncherState(folder, language.Code, lastPlayed)
+            {
+                AutoCheckUpdates = autoCheckUpdates,
+                LastUpdateCheck = lastUpdateCheck,
+                AdditionalPreferences = additionalPreferences
+            }));
         }
         catch (IOException e) { ReportError(e.Message); }
     }
@@ -864,26 +889,8 @@ public partial class MainWindow : Window
         if (!Ready || !Editable || Installed() is not { } m) return;
         try
         {
-            using var stream = File.OpenRead(m.Exe);
-            var sha = Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
-            if (sha != m.Exe_Sha256) throw new IOException("Executable integrity check failed.");
-            if (AnyGame()) return;
-            if (RuntimeConfig.Read(folder, InterfaceLanguage) != language.Code)
-                RuntimeConfig.Write(folder, InterfaceLanguage, language.Code);
-
-            var start = new ProcessStartInfo(m.Exe)
-            {
-                WorkingDirectory = folder,
-                UseShellExecute = false,
-                CreateNoWindow = !diagnostics
-            };
-            start.ArgumentList.Add(m.Exefs);
-            start.ArgumentList.Add(m.Content);
-            start.Environment["XC3_WINDOWED"] = "1";
-            start.Environment["PATH"] = m.Media + ";" + Environment.GetEnvironmentVariable("PATH");
-            if (diagnostics) start.Environment["NXRT_DIAG_HITCH_LOG"] = "1";
-
-            game = Process.Start(start) ?? throw new IOException("Unable to launch XC3.");
+            game = await StartVerifiedGame(m, folder, language.Code, diagnostics);
+            if (game == null) return;
             lastPlayed = DateTime.Now;
             Store();
             Build();
@@ -901,6 +908,48 @@ public partial class MainWindow : Window
             ReportError(e.Message);
             Build();
         }
+    }
+
+    private static async Task<Process?> StartVerifiedGame(InstallMarker m, string directory, string locale, bool diagnostics)
+    {
+        using var stream = File.OpenRead(m.Exe);
+        var sha = Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
+        if (!sha.Equals(m.Exe_Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Executable integrity check failed.");
+        if (AnyGame()) return null;
+        if (RuntimeConfig.Read(directory, InterfaceLanguage) != locale)
+            RuntimeConfig.Write(directory, InterfaceLanguage, locale);
+
+        var start = new ProcessStartInfo(m.Exe)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = !diagnostics
+        };
+        start.ArgumentList.Add(m.Exefs);
+        start.ArgumentList.Add(m.Content);
+        start.Environment["XC3_WINDOWED"] = "1";
+        start.Environment["PATH"] = m.Media + ";" + Environment.GetEnvironmentVariable("PATH");
+        if (diagnostics) start.Environment["NXRT_DIAG_HITCH_LOG"] = "1";
+        return Process.Start(start) ?? throw new IOException("Unable to launch XC3.");
+    }
+
+    internal static async Task<int> PlayFromSteam()
+    {
+        var basePath = AppContext.BaseDirectory;
+        var sidecar = Read<LauncherPaths>(Path.Combine(basePath, "launcher.paths.json"));
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ouroboros");
+        var state = Read<LauncherState>(Path.Combine(sidecar == null ? local : basePath, "launcher.user.json"));
+        var folder = state?.Folder ?? sidecar?.Root ?? Path.Combine(local, "Game");
+        var marker = Read<InstallMarker>(Path.Combine(folder, "ouroboros-install.json"));
+        if (marker == null || !IsReady(folder, marker))
+            throw new IOException("Open the launcher and select a ready installation first.");
+        var locale = new Locale();
+        locale.Select(state?.UiLanguage ?? Locale.FromLegacyIndex(state?.Language));
+        using var process = await StartVerifiedGame(marker, folder, locale.Code, false);
+        if (process == null) return 0;
+        await process.WaitForExitAsync();
+        return process.ExitCode;
     }
 
     // ==================== TELEMETRY / HARDWARE READERS ====================

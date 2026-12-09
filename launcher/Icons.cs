@@ -34,6 +34,7 @@ internal static class Icons
     public static string NavGeometry(string page) => page switch
     {
         "Home" => "M3,10.5 L12,3 L21,10.5 M5,9.5 V20 H10 V14.5 H14 V20 H19 V9.5",
+        "Updates" => Refresh,
         "Installation" => "M12,3 V15 M7,10 L12,15 L17,10 M4,19 H20",
         "Graphics" => "M3,5 H21 V16 H3 Z M8,20 H16 M12,16 V20",
         "Performance" => "M4,18 A9,9 0 1 1 20,18 M12,14 L17,9 M11,14 A1.2,1.2 0 1 0 13,14",
