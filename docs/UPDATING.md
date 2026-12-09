@@ -14,7 +14,7 @@ The **Updates** page checks the official GitHub releases feed without a GitHub a
 
 A signed, compatible release can offer a small changed-file ZIP and an optionally larger full ZIP. Both list their size before confirmation. The full ZIP is also available for manual recovery if the local base fails verification. Release notes are displayed as plain text.
 
-The previous preview launchers have no updater. Once a manually installed launcher contains the approved production public key, it can verify future signed releases. An unsigned or untrusted candidate supports discovery and manual migration while preventing executable replacement.
+`v0.1.0-preview` and `v0.1.1-preview` do not include an integrated updater. Starting with `v0.1.2-preview`, released launchers embed the approved production public key and verify signed manifests prior to applying updates. Any unsigned or untrusted candidate permits discovery and manual migration while blocking executable replacement.
 
 ## Recovery
 

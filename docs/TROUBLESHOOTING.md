@@ -26,4 +26,11 @@
 
 ## Portable Python dependencies
 
-The portable installer checks its bundled Python libraries and the pinned nxrecomp source before preparing game data. If a preview reports a missing Python dependency, extract the entire updated ZIP into a launcher directory. In Installation, select the same game source and installation destination. The installer reuses a matching verified game-data checkpoint and the existing toolchain descriptor. Keep the existing installation data and the `_toolchain` directory in place.
+The portable installer checks its bundled Python libraries and the pinned nxrecomp source before preparing game data. If a preview reports a missing Python dependency, extract the entire updated full ZIP into a launcher directory. In Installation, select the same game source and installation destination. The installer reuses a matching verified game-data checkpoint and the existing toolchain descriptor. Keep the existing installation data and the `_toolchain` directory in place.
+
+## Steam Direct Launch & Windows Short Paths
+
+- Ensure an installation is marked **Ready** in the launcher before clicking Play in Steam.
+- Use **Add to Steam** on the **Home** page to repair a broken or outdated shortcut while preserving existing shortcuts.
+- Check `steam-launch.log` in your installation logs folder if a direct Steam launch fails; Windows 8.3 short paths (such as `C:\PROGRA~2\Steam`) are handled automatically in `v0.1.2-preview` and newer.
+- For launcher update rollback or migration issues, see [Updates and Recovery](UPDATING.md).

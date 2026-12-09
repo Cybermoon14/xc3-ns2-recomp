@@ -18,7 +18,7 @@ Only proprietary **Microsoft Windows SDK C++** (~200 MiB compressed, official Nu
 
 ## Step-by-Step Setup
 
-1. **Extract `xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`** to a clean folder (for example, `C:\Games\ProjectOuroboros`).
+1. **Extract `xc3-ns2-recomp-v0.1.2-preview-windows-x64.zip`** to a clean folder (for example, `C:\Games\ProjectOuroboros`). Do not download the small `launcher-update` ZIP for a fresh install or manual upgrade.
 2. **Launch `xc3-launcher.exe`** (English default; 5 languages available under **Language**) and open **Installation**.
 3. **Select your game source & destination:**
    - Choose either **Install from NUP** (`Select NUP`) or **Use Extracted Game Files** (`Select folder`).

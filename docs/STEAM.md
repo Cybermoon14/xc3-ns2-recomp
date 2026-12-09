@@ -1,9 +1,9 @@
-# Steam shortcut
+# Steam integration
 
-Open the **Home** page and choose **Add to Steam**. Select a local account if Steam has more than one. Close Steam normally, then confirm adding, updating or removing the shortcut. Restart Steam to reload the library.
+Open the **Home** page and choose **Add to Steam**. Select a local account if Steam has more than one. Close Steam cleanly when prompted, then confirm adding, repairing, or removing the shortcut. Restart Steam to reload your library.
 
-The shortcut starts Project Ouroboros through the lightweight verified launch mode. It uses the installation already selected in the launcher, checks the native executable hash and passes its content and media settings through the existing launch path. Choose a ready installation in the main launcher before using Steam.
+The shortcut launches Project Ouroboros through its verified `--steam-play` direct-launch mode, even when the launcher UI is already open. It uses the installation already selected in the launcher, verifies the native executable hash, and passes your saved graphics, content, media, controller, and mod settings through the existing launch pipeline. Ensure an installed destination is ready before launching from Steam. Direct-launch issues are written to `steam-launch.log` beside your diagnostics logs.
 
-The update preserves other shortcuts and fields. A local backup called shortcuts.ouroboros-backup.vdf is stored beside the account's shortcuts database. A damaged or unsupported database is left untouched. The launcher never reads login records or authentication material.
+Shortcut creation repairs duplicate or broken Project Ouroboros entries while preserving the shortcut identity and unrelated Steam shortcuts. A local backup named `shortcuts.ouroboros-backup.vdf` is stored beside the account's `shortcuts.vdf`. Damaged or unsupported VDF files are left untouched, and Steam login records or authentication credentials are never read.
 
-The standard non-Steam shortcut entry makes the game available to Steam's library, and the embedded Ouroboros icon is used. Actual Steam Input and Big Picture behavior still needs a user test. No external artwork service is used. [Manual release checklist](STEAM_MANUAL_VALIDATION.md)
+The standard non-Steam shortcut adds the game to Steam with the embedded Project Ouroboros icon (no external artwork service is queried). Shortcut creation and direct game launching passed owner-operated Windows validation in `v0.1.2-preview`, including Steam installations under `Program Files (x86)` and Windows 8.3 short paths (`PROGRA~2`). Full Steam Input profile and Big Picture validation across diverse setups still remains open. [Manual release checklist](STEAM_MANUAL_VALIDATION.md)

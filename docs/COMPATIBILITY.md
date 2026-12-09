@@ -1,6 +1,6 @@
 # Compatibility & Validation Status
 
-This document summarizes what has been verified on the development system and what remains open before a final `v0.1.0` public release.
+This document summarizes what has been verified for `v0.1.2-preview` and what remains open.
 
 ## Supported Game Input
 
@@ -24,4 +24,6 @@ This document summarizes what has been verified on the development system and wh
 | AMD Radeon & Intel Arc GPUs | **Not Tested** | Requires community/hardware testing |
 | Wired Controllers (SDL3 + DualSense) | **Implemented** | Wired DualSense automatic PS5 prompt mount verified; virtual Xbox/PS/Switch Pro tested |
 | Bluetooth Controllers | **Not Tested** | Physical Bluetooth transport and haptics remain open |
-| Clean-Host Windows Standalone Installation | **Pending** | Isolated dependency-denial checks passed on dev host; full clean-machine installation acceptance is open |
+| Standalone Installation & Issue #1 Compatibility Fix | **Partial** | BUG-001 (Clang 19.1.7 + MSVC 14.44) externally validated by original Issue #1 reporter; broader clean-host coverage remains open |
+| Smart Updater & Production Signature | **Partial** | Release discovery, RSA-3072 manifest verification, Windows 8.3 path support, and `104` passed (`4` skipped) local tests + passing Windows CI verified; live self-update across two published releases remains open |
+| Steam Library Integration & Direct Launch | **Partial** | Shortcut creation, duplicate repair, and `--steam-play` direct game launch validated by project owner; broader Steam Input & Big Picture validation remains open |

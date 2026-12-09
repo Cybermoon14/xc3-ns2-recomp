@@ -50,7 +50,7 @@ Because these archives are licensed under **CC BY-NC-ND 4.0** (NoDerivatives), *
 
 ## Portable Toolchain Components Bundled in Windows Release Packages
 
-The downloadable Windows preview ZIP (`xc3-ns2-recomp-v0.1.0-preview-windows-x64.zip`) bundles legally redistributable open-source build tools under `toolchain\` (not committed to Git) so end users do not need to install developer environments manually. Full component versions, official URLs, SHA-256 hashes, and licenses are recorded in `DEPENDENCIES.json` inside the release package:
+The downloadable Windows preview ZIP (for example, `xc3-ns2-recomp-v0.1.2-preview-windows-x64.zip`) bundles legally redistributable open-source build tools under `toolchain\` (not committed to Git) so end users do not need to install developer environments manually. Full component versions, official URLs, SHA-256 hashes, and licenses are recorded in `DEPENDENCIES.json` inside the release package:
 
 - **Python 3.11.9 Embeddable** — **PSF-2.0**. [python.org](https://www.python.org/)
 - **Pillow 12.1.1** (`MIT-CMU`), **zstandard 0.23.0** (`BSD-3-Clause`), **capstone 5.0.9** (`BSD-3-Clause`), **lz4 4.4.4** (`BSD-3-Clause`).
