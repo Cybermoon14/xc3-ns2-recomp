@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from contextlib import contextmanager
 import ctypes
+from ctypes import wintypes
 from dataclasses import dataclass
 import hashlib
 import json
@@ -121,13 +122,47 @@ def reject_link(path):
         raise UpdateError("unsafe_path", "Reparse point or symbolic link")
 
 
+def _win32_long_path(path):
+    if os.name != "nt":
+        return path
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    kernel32.GetLongPathNameW.restype = wintypes.DWORD
+    text = str(path)
+    buf = ctypes.create_unicode_buffer(max(32768, len(text) + 260))
+    count = kernel32.GetLongPathNameW(text, buf, len(buf))
+    if count > len(buf):
+        buf = ctypes.create_unicode_buffer(count + 1)
+        count = kernel32.GetLongPathNameW(text, buf, len(buf))
+    if count == 0:
+        raise UpdateError("unsafe_path", "Unexpected canonical path")
+    return Path(buf.value)
+
+
 def canonical(path):
-    path = Path(os.path.abspath(path))
+    raw_text = os.fspath(path)
+    path = Path(os.path.abspath(raw_text))
+    if os.name == "nt" and (raw_text.startswith("\\\\") or str(path).startswith("\\\\")):
+        raise UpdateError("unsafe_path", "Network or device paths are unsupported")
     for item in (*reversed(path.parents), path):
         reject_link(item)
-    if path != path.resolve():
+    existing = path
+    missing = []
+    while not existing.exists():
+        if existing == existing.parent:
+            raise UpdateError("unsafe_path", "Unexpected canonical path")
+        missing.append(existing.name)
+        existing = existing.parent
+    if missing:
+        safe_path("/".join(reversed(missing)))
+    resolved = existing.resolve()
+    if _win32_long_path(existing) != resolved:
         raise UpdateError("unsafe_path", "Unexpected canonical path")
-    return path
+    reject_link(resolved)
+    for segment in reversed(missing):
+        resolved = resolved / segment
+        reject_link(resolved)
+    return resolved
 
 
 def child(root, relative):

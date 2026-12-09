@@ -34,6 +34,10 @@ def index(archive):
 
 
 def author(old, full, incremental, output, expected_old):
+    old = U.canonical(old)
+    full = U.canonical(full)
+    incremental = U.canonical(incremental)
+    output = U.canonical(output)
     if U.digest(old) != expected_old:
         raise ValueError("Published baseline checksum differs")
     with zipfile.ZipFile(old) as baseline, zipfile.ZipFile(full) as candidate:

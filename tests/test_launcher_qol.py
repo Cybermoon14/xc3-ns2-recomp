@@ -341,7 +341,7 @@ class SteamFixtures(unittest.TestCase):
         self.assertTrue(backup.is_file())
         tree, entries = steam.decode(self.db.read_bytes())
         self.assertEqual(len(entries), 1)
-        self.assertIn(str(other), steam.strings(entries[0].value,b"exe")[0])
+        self.assertIn(str(other.resolve()), steam.strings(entries[0].value, b"exe")[0])
         self.assertEqual(run("remove"), "steam_removed")
         self.assertEqual(run("status"), "steam_absent")
         self.db.write_bytes(b"")

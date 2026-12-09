@@ -24,8 +24,8 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("args", nargs="*")
     args = parser.parse_args()
-    root = release.canonical(args.root)
     try:
+        root = release.canonical(args.root)
         if args.command == "check":
             result = transaction.discover(root)
         elif args.command == "status":
