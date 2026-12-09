@@ -94,6 +94,8 @@ def package(release,export,archive,portable_toolchain=None):
         deps_src = tc_dst / "DEPENDENCIES.json"
         if deps_src.is_file():
             shutil.move(str(deps_src), str(release / "DEPENDENCIES.json"))
+        elif (tc_src.parent / "DEPENDENCIES.json").is_file():
+            shutil.copyfile(tc_src.parent / "DEPENDENCIES.json", release / "DEPENDENCIES.json")
         subprocess.run([
             str((tc_dst / "python/python.exe").resolve()), "-I", "-B", "-X", "utf8",
             str((release / "tools/nxrecomp_bootstrap.py").resolve()), str((tc_dst / "recomp/lifter").resolve()),
@@ -122,7 +124,7 @@ def package(release,export,archive,portable_toolchain=None):
     }
     (release/"BUILD_INFO.json").write_text(json.dumps(summary,indent=2)+"\n",encoding="utf-8")
     quickstart_txt = (
-        "Project Ouroboros — XC3 NS2 Recomp (v0.1.0-preview Windows x64)\n"
+        "Project Ouroboros — XC3 NS2 Recomp (v0.1.1-preview Windows x64)\n"
         "Beyond the limits of Aionios.\n\n"
         "IMPORTANT — BRING YOUR OWN GAME\n"
         "This package does NOT include Xenoblade Chronicles 3, game dumps, ROMs, keys, or shaders.\n"
@@ -139,6 +141,8 @@ def package(release,export,archive,portable_toolchain=None):
         "3. Open Installation, select your authorized plaintext NUP or extracted dump (exefs + content),\n"
         "   and choose an empty or resumable destination folder (~40 GiB free for NUP, ~8 GiB for dump).\n"
         "4. Click Install Game. No manual developer tools, PATH edits, or PowerShell commands are required.\n\n"
+        "For a previous STL1000 failure, select the same game source and existing destination.\n"
+        "The installer reuses verified prepared files and resolves the compatible MSVC 14.44 toolset.\n\n"
         "Documentation: docs\\QUICKSTART.md, docs\\BUILD.md, docs\\SETTINGS.md, docs\\TROUBLESHOOTING.md\n"
         "Manifest:      DEPENDENCIES.json, BUILD_INFO.json, SHA256SUMS.txt\n"
         "Repository:    https://github.com/Cybermoon14/xc3-ns2-recomp\n"
