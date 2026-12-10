@@ -223,14 +223,14 @@ def patch_write_watch(src: Path, dst: Path) -> None:
     # to 4 (1 MiB) in both poll_write_watch() and capture_poll().
     pw_gap_old = """        // Coalesce armed words across gaps <= 1 word (256 KiB) so GetWriteWatch skips dead holes between armed slices.
         constexpr uint64_t kMaxGapWords = 1;"""
-    pw_gap_new = """        // P1: coalesce armed words across small gaps (default 4 words = 1 MiB) so GetWriteWatch avoids multi-MiB dead VAD scans.
-        static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 4)));"""
+    pw_gap_new = """        // P1.1: keep 256 words (64 MiB) coalescing — real XC3 telemetry proved 4 words regressed poll from 1.3ms to 2.8ms.
+        static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 256)));"""
     text = replace_once(text, pw_gap_old, pw_gap_new, "ww_poll_gap")
 
     cp_gap_old = """    // R3: coalesce armed words across larger gaps (default 256 words = 64 MiB) to cut Windows GetWriteWatch syscall count.
     static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 256)));"""
-    cp_gap_new = """    // P1: coalesce armed words across small gaps (default 4 words = 1 MiB; measured optimal vs 64 MiB VAD scan cliff).
-    static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 4)));"""
+    cp_gap_new = """    // P1.1: keep 256 words (64 MiB) coalescing — real XC3 telemetry proved 4 words regressed poll from 1.3ms to 2.8ms.
+    static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 256)));"""
     text = replace_once(text, cp_gap_old, cp_gap_new, "ww_capture_poll_gap")
 
     dst.parent.mkdir(parents=True, exist_ok=True)

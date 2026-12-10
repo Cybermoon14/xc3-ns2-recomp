@@ -4,7 +4,7 @@
 - **Branch:** `feature/graphics-fidelity-r4`
 - **Base Checkpoint:** `d4790e32bb814e0342c03749b755cf3b301f2acf` (NVIDIA DLSS/DLAA dependency manager)
 - **Isolated P1 Candidate:** `M:\Project Ouroboros\Builds\graphics-performance-p1-candidate` (`826.75 MiB`, strictly `< 1 GiB`)
-- **P1 `xc3.exe` SHA-256:** `2c4e88ca8beb8edf1795928999fd94a8f921406f96e66e790485b1f05615a71a` (`181,261,824` bytes)
+- **P1 `xc3.exe` SHA-256:** `c3a8ae292886bb05918b6d88cb668f4d5202d33733b8dcce695a6e90aa3e6a22` (`181,266,432` bytes, with `OUROBOROS_SPIRV_XFB_FIX=ON` & `OUROBOROS_VCODEC_FLUSH_FIX=ON`)
 - **Protected Base Shader Pack SHA-256:** `de4e80e45b13bbab32c1982e3efa8b3e0d9c707eaf5ab5d0d14f708260f7d18a` (unchanged)
 
 ## 1. Root-Cause Diagnosis (Real Hardware Telemetry)
