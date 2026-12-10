@@ -16,6 +16,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SOURCE / "launcher"), str(SOURCE / "tools")]
 from audit_nup import Nup, describe_exefs
 from maintenance import managed, manage_saves, redact, remove_artwork
+import save_manager
 from win_process import ProcessEnumerationError, is_process_running
 
 TITLE = "040074f013262001"
@@ -389,6 +390,10 @@ def export_diagnostics(root,path):
         content += redact(mod_manager.redacted_mod_diagnostics(root))
     except Exception:
         pass
+    try:
+        content += redact(save_manager.redacted_save_diagnostics(root))
+    except Exception:
+        pass
     with path.open("x",encoding="utf-8") as stream:
         stream.write(content)
     return {"exported":True}
@@ -438,10 +443,14 @@ def main():
         "mod-reorder":("installation","mod_id","target"),
         "mod-remove":("installation","mod_id"),
         "mod-repair":("installation",),
+        "save-inspect":("installation","source"),
+        "save-import":("installation","source","root_id","target_uid"),
+        "save-list":("installation",),
+        "save-restore":("installation","source","target_uid"),
     }.items():
         sub=cmd.add_parser(key)
         for arg in args:
-            sub.add_argument(arg,type=str if arg in ('profile','operation','stage','mod_id','enabled','target') else Path)
+            sub.add_argument(arg,type=str if arg in ('profile','operation','stage','mod_id','enabled','target','root_id','target_uid') else Path)
         if key=="build-install":
             sub.add_argument("--stop-after-link", action="store_true", help="Save the audited native build without publishing an installation.")
     ns=cli.parse_args()
@@ -459,12 +468,20 @@ def main():
              "mod-reorder":lambda root,mod_id,target:mod_manager.reorder_mod(managed(root,MARKER),mod_id,target),
              "mod-remove":lambda root,mod_id:mod_manager.remove_mod(managed(root,MARKER),mod_id),
              "mod-repair":lambda root:mod_manager.repair_mods(managed(root,MARKER)),
+             "save-inspect":lambda root,source:save_manager.inspect_save_source(managed(root,MARKER),source),
+             "save-import":lambda root,source,root_id,target_uid:save_manager.import_saves(
+                 managed(root,MARKER),source,root_id=(None if root_id in ("","-","auto") else root_id),
+                 target_uid=(None if target_uid in ("","-","auto") else target_uid)),
+             "save-list":lambda root:save_manager.list_live_saves(managed(root,MARKER)),
+             "save-restore":lambda root,source,target_uid:save_manager.import_saves(
+                 managed(root,MARKER),source,target_uid=(None if target_uid in ("","-","auto") else target_uid),strict=False),
              }[ns.action]
         global cancellation
         cancellation=ns.cancel
         check_cancel()
         if ns.action in ("prepare","install","build-install","artwork","remove-artwork","saves","repair",
-                         "mod-import","mod-toggle","mod-reorder","mod-remove","mod-repair"):
+                         "mod-import","mod-toggle","mod-reorder","mod-remove","mod-repair",
+                         "save-import","save-restore"):
             check_idle()
         emit(run(*values.values()))
     except (ValueError,OSError,RuntimeError,KeyError) as exc:

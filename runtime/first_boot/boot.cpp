@@ -88,6 +88,21 @@ nxrt::GuestFn original_tls_resolver = nullptr;
 nxrt::GuestFn original_open_file = nullptr;
 std::array<nxrt::GuestFn, 3> original_mounts{};
 std::atomic<unsigned> traced_files{};
+std::atomic<unsigned> traced_save_files{};
+std::atomic<bool> logged_save_env{false};
+
+std::string active_save_account_uid() {
+    const auto& prof = nxrt::services::profile();
+    char buf[33]{};
+    auto append_le_bytes = [&](uint64_t val, int out_off) {
+        for (int i = 0; i < 8; ++i) {
+            std::snprintf(buf + out_off + i * 2, 3, "%02x", static_cast<unsigned>((val >> (i * 8)) & 0xFFu));
+        }
+    };
+    append_le_bytes(prof.user_uid_hi, 0);
+    append_le_bytes(prof.user_uid_lo, 16);
+    return std::string(buf, 32);
+}
 
 std::string label_at(uint64_t address) {
     std::string text;
@@ -100,11 +115,39 @@ std::string label_at(uint64_t address) {
 }
 
 void trace_open_file(::Ctx* ctx) {
+    const auto path = label_at(ctx->x[1]);
+    const bool is_save = path.rfind("save:", 0) == 0;
+    if (is_save) {
+        if (!logged_save_env.exchange(true, std::memory_order_relaxed)) {
+            const auto save_root = nxrt::config_get_str("fs", "save_dir", "");
+            const auto uid = active_save_account_uid();
+            const auto acct_dir = std::filesystem::u8path(save_root) / "account" / uid;
+            std::error_code ec;
+            const bool dir_ok = std::filesystem::is_directory(acct_dir, ec);
+            const bool meta_ok = std::filesystem::is_regular_file(std::filesystem::u8path(acct_dir.string() + ".meta"), ec);
+            NXLOG_I("save", "save environment: save_dir='%s' account='account/%s' dir=%d meta=%d",
+                    save_root.c_str(), uid.c_str(), dir_ok ? 1 : 0, meta_ok ? 1 : 0);
+        }
+        if (traced_save_files.fetch_add(1, std::memory_order_relaxed) < 128) {
+            const auto caller = static_cast<unsigned long long>(ctx->x[30]);
+            original_open_file(ctx);
+            const auto res = static_cast<unsigned>(ctx->x[0]);
+            std::string rel = path.size() > 5 ? path.substr(5) : std::string();
+            while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
+            const auto save_root = nxrt::config_get_str("fs", "save_dir", "");
+            const auto uid = active_save_account_uid();
+            const auto host = std::filesystem::u8path(save_root) / "account" / uid / std::filesystem::u8path(rel);
+            std::error_code ec;
+            const auto fsz = std::filesystem::is_regular_file(host, ec) ? static_cast<long long>(std::filesystem::file_size(host, ec)) : -1LL;
+            NXLOG_I("save", "OpenSaveFile '%s' mode=0x%x result=0x%x host_size=%lld resolved='account/%s/%s' caller=0x%llx",
+                    path.c_str(), static_cast<unsigned>(ctx->x[2]), res, fsz, uid.c_str(), rel.c_str(), caller);
+            return;
+        }
+    }
     if (traced_files.fetch_add(1, std::memory_order_relaxed) >= 100) {
         original_open_file(ctx);
         return;
     }
-    const auto path = label_at(ctx->x[1]);
     const auto caller = static_cast<unsigned long long>(ctx->x[30]);
     NXLOG_I("ouroboros", "OpenFile '%s' mode=0x%x caller=0x%llx", path.c_str(),
             static_cast<unsigned>(ctx->x[2]), caller);

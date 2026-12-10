@@ -2211,19 +2211,116 @@ public partial class MainWindow
     }
 
     // ==================== 09. SAVES ====================
+    private string? pendingSaveSource;
+    private System.Text.Json.JsonElement? pendingSavePreview;
+    private string? selectedSaveRootId;
+    private string? selectedSaveTargetUid;
+
+    private static string ResolveActiveSaveUid(string installFolder)
+    {
+        const string defaultUid = "0100000000000000726573757472786e";
+        try
+        {
+            var ini = Path.Combine(installFolder, "nxrt.ini");
+            if (!File.Exists(ini)) return defaultUid;
+            string section = "";
+            foreach (var raw in File.ReadLines(ini))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith(';') || line.StartsWith('#')) continue;
+                if (line.StartsWith('[') && line.EndsWith(']')) { section = line[1..^1].Trim().ToLowerInvariant(); continue; }
+                if (section == "account" && line.Contains('='))
+                {
+                    var parts = line.Split('=', 2);
+                    if (parts[0].Trim().Equals("uid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = parts[1].Trim().ToLowerInvariant();
+                        if (val.Length == 32 && val.All(Uri.IsHexDigit)) return val;
+                    }
+                }
+            }
+        }
+        catch { }
+        return defaultUid;
+    }
+
+    private static string DescribeSaveHeader(FileInfo fi)
+    {
+        if (fi.Extension.Equals(".tmb", StringComparison.OrdinalIgnoreCase))
+            return fi.Length == 172800 ? "Thumbnail 320x180" : $"Thumbnail ({fi.Length} B)";
+        if (fi.Length < 12) return "Too small / stub";
+        try
+        {
+            using var fs = fi.OpenRead();
+            using var br = new BinaryReader(fs);
+            uint magic = br.ReadUInt32();
+            uint ver = br.ReadUInt32();
+            if (magic == 0xB368FA6Au)
+            {
+                return ver switch
+                {
+                    4 => "Save v4 · NS1 v1.0–v1.1 (Auto-migrates)",
+                    6 => "Save v6 · NS1 v1.2.x (Auto-migrates)",
+                    9 => "Save v9 · NS1 v1.3.0 / DLC3 (Auto-migrates)",
+                    10 => "Save v10 · NS1 v2.x (Auto-migrates)",
+                    11 => "Save v11 · NS2 v3.0.0 Native",
+                    _ => $"Save v{ver}"
+                };
+            }
+            if (magic == 0xE6AB6074u) return $"System v{ver}";
+            return "Unrecognized header";
+        }
+        catch { return "Unreadable"; }
+    }
+
+    private async Task InspectSaveSourceAsync(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) return;
+        if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath)) return;
+        if (await Run("save-inspect", folder, sourcePath) is { } res)
+        {
+            pendingSaveSource = sourcePath;
+            pendingSavePreview = res.Clone();
+            selectedSaveRootId = res.TryGetProperty("selected_root_id", out var rid) ? rid.GetString() : null;
+            selectedSaveTargetUid = res.TryGetProperty("runtime", out var rt) && rt.TryGetProperty("active_uid", out var uidEl)
+                ? uidEl.GetString()
+                : ResolveActiveSaveUid(folder);
+            Build();
+        }
+    }
+
     private void BuildSaves()
     {
-        AddPageHeader("Saves", "Inspect, back up, export, import, and restore your Xenoblade Chronicles 3 save files safely.", "SAVE MANAGEMENT");
+        AddPageHeader("Saves", "Inspect, migrate, back up, export, import, and restore your Xenoblade Chronicles 3 save files safely.", "SAVE MANAGEMENT");
         bool canEdit = Ready && Editable;
         var saveRoot = Path.Combine(folder, "save");
+        var activeUid = ResolveActiveSaveUid(folder);
+        var accountRoot = Path.Combine(saveRoot, "account");
+        var activeAccDir = Path.Combine(accountRoot, activeUid);
+        var activeMetaExists = File.Exists(activeAccDir + ".meta");
 
-        // Actions Toolbar
-        var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
-        var openBtn = ActionButton(T("Open save folder"), () => OpenFolder(saveRoot), null, Icons.Folder);
-        openBtn.IsEnabled = Directory.Exists(saveRoot);
-        bar.Children.Add(openBtn);
+        // Dropzone + Actions Toolbar
+        var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var impArchiveBtn = ActionButton(T("Import Save (.zip / .rar / .7z)"), async () =>
+        {
+            var picker = new OpenFileDialog
+            {
+                Filter = T("Save archives (*.zip;*.rar;*.7z)") + "|*.zip;*.rar;*.7z|" + T("All files (*.*)") + "|*.*"
+            };
+            if (picker.ShowDialog() == true) await InspectSaveSourceAsync(picker.FileName);
+        }, "PrimaryButtonStyle", Icons.Archive);
+        impArchiveBtn.IsEnabled = canEdit;
+        bar.Children.Add(impArchiveBtn);
 
-        var bkpBtn = ActionButton(T("Back up saves"), async () => await Run("saves", folder, "backup", folder), "PrimaryButtonStyle", Icons.NavGeometry("Saves"));
+        var impFolderBtn = ActionButton(T("Import Save Folder"), async () =>
+        {
+            var p = SelectDirectory(T("Import saves"));
+            if (p.Length > 0) await InspectSaveSourceAsync(p);
+        }, null, Icons.Folder);
+        impFolderBtn.IsEnabled = canEdit;
+        bar.Children.Add(impFolderBtn);
+
+        var bkpBtn = ActionButton(T("Back up saves"), async () => { await Run("saves", folder, "backup", folder); Build(); }, null, Icons.NavGeometry("Saves"));
         bkpBtn.IsEnabled = canEdit;
         bar.Children.Add(bkpBtn);
 
@@ -2235,85 +2332,295 @@ public partial class MainWindow
         expBtn.IsEnabled = canEdit;
         bar.Children.Add(expBtn);
 
-        var impBtn = ActionButton(T("Import saves"), async () =>
-        {
-            var p = SelectDirectory(T("Import saves"));
-            if (p.Length == 0) return;
-            if (MessageBox.Show(T("Back up current saves and copy the selected files?"), Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            await Run("saves", folder, "import", p);
-        });
-        impBtn.IsEnabled = canEdit;
-        bar.Children.Add(impBtn);
-
         var rstBtn = ActionButton(T("Restore backup"), async () =>
         {
             var p = SelectDirectory(T("Restore backup"));
             if (p.Length == 0) return;
             if (MessageBox.Show(T("Back up current saves and copy the selected files?"), Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            await Run("saves", folder, "restore", p);
+            await Run("save-restore", folder, p, selectedSaveTargetUid ?? activeUid);
+            Build();
         });
         rstBtn.IsEnabled = canEdit;
         bar.Children.Add(rstBtn);
 
+        var openBtn = ActionButton(T("Open save folder"), () => OpenFolder(saveRoot), null, Icons.External);
+        openBtn.IsEnabled = Directory.Exists(saveRoot);
+        bar.Children.Add(openBtn);
+
         var toolbarStack = new StackPanel();
+        var topInfo = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        topInfo.Children.Add(Pill($"{T("Active account")}: {activeUid[..8]}…{activeUid[^6..]}", ResBrush("OuroborosBlueBrush"), HexBrush("#121B2B")));
+        var metaPill = Pill(
+            activeMetaExists ? T("Account metadata ready (.meta)") : T("Account metadata auto-created on boot/import"),
+            activeMetaExists ? ResBrush("SuccessBrush") : ResBrush("WarningBrush"),
+            HexBrush("#10211A"));
+        metaPill.Margin = new Thickness(8, 0, 0, 0);
+        topInfo.Children.Add(metaPill);
+        toolbarStack.Children.Add(topInfo);
         toolbarStack.Children.Add(bar);
         toolbarStack.Children.Add(new TextBlock
         {
-            Text = Directory.Exists(saveRoot) ? $"Save location: {saveRoot}  ·  Save modifications are blocked while XC3 is running." : "No save folder created yet.",
-            Style = ResStyle("FieldHintText")
+            Text = T("Drag and drop a save folder, .zip, .rar, or .7z archive here. Flat Switch 1 saves (v4/v6/v9/v10), emulator trees, and account saves are mapped automatically to your active runtime account."),
+            Style = ResStyle("FieldHintText"),
+            TextWrapping = TextWrapping.Wrap
         });
-        Page.Children.Add(MakeCard(toolbarStack, elevated: true));
 
-        // Actual Save Inventory Table
+        var toolbarCard = MakeCard(toolbarStack, elevated: true, borderOverride: canEdit ? ResBrush("BorderStrongBrush") : null);
+        toolbarCard.AllowDrop = canEdit;
+        toolbarCard.DragOver += (_, e) =>
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        };
+        toolbarCard.Drop += async (_, e) =>
+        {
+            if (!canEdit || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped && dropped.Length > 0)
+                await InspectSaveSourceAsync(dropped[0]);
+        };
+        Page.Children.Add(toolbarCard);
+
+        // Pending Save Import Preview & Migration Confirmation Card
+        if (pendingSavePreview is { } prev && prev.TryGetProperty("roots", out var rootsArr) && rootsArr.GetArrayLength() > 0)
+        {
+            var previewSection = CardSection(Page, T("Save Import Preview"), $"{pendingSaveSource}", Icons.Archive);
+            var rootChoices = new List<KeyValuePair<string, System.Text.Json.JsonElement>>();
+            foreach (var rEl in rootsArr.EnumerateArray())
+            {
+                var rid = rEl.GetProperty("root_id").GetString() ?? "";
+                rootChoices.Add(new KeyValuePair<string, System.Text.Json.JsonElement>(rid, rEl));
+            }
+            var chosenEntry = rootChoices.FirstOrDefault(x => x.Key == selectedSaveRootId);
+            if (chosenEntry.Key == null) chosenEntry = rootChoices[0];
+            selectedSaveRootId = chosenEntry.Key;
+            var rObj = chosenEntry.Value;
+
+            if (rootChoices.Count > 1)
+            {
+                var rootSelRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                rootSelRow.Children.Add(new TextBlock
+                {
+                    Text = T("Detected Save Root") + ":",
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0),
+                    FontWeight = FontWeights.SemiBold
+                });
+                var rootBox = new ComboBox { MinWidth = 340, Style = ResStyle("ThemedComboBox") };
+                foreach (var kv in rootChoices)
+                {
+                    var relRoot = kv.Value.GetProperty("relative_root").GetString() ?? ".";
+                    var savCnt = kv.Value.GetProperty("sav_count").GetInt32();
+                    var layoutTxt = kv.Value.GetProperty("layout").GetString() ?? "flat";
+                    var item = new ComboBoxItem { Content = $"{relRoot} ({savCnt} .sav · {layoutTxt})", Tag = kv.Key };
+                    rootBox.Items.Add(item);
+                    if (kv.Key == selectedSaveRootId) rootBox.SelectedItem = item;
+                }
+                rootBox.SelectionChanged += (_, _) =>
+                {
+                    if (rootBox.SelectedItem is ComboBoxItem ci && ci.Tag is string newId)
+                    {
+                        selectedSaveRootId = newId;
+                        Build();
+                    }
+                };
+                rootSelRow.Children.Add(rootBox);
+                previewSection.Children.Add(rootSelRow);
+            }
+
+            // Format / Layout / Version summary pills
+            var infoWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var layoutName = rObj.GetProperty("layout").GetString() ?? "flat";
+            infoWrap.Children.Add(Pill($"{T("Layout")}: {layoutName}", ResBrush("OuroborosBlueBrush"), HexBrush("#121B2B")));
+            if (rObj.TryGetProperty("format_labels", out var fmts))
+            {
+                foreach (var fLbl in fmts.EnumerateArray())
+                {
+                    var pill = Pill(fLbl.GetString() ?? "", ResBrush("SuccessBrush"), HexBrush("#10211A"));
+                    pill.Margin = new Thickness(8, 0, 0, 0);
+                    infoWrap.Children.Add(pill);
+                }
+            }
+            previewSection.Children.Add(infoWrap);
+
+            if (rObj.TryGetProperty("warnings", out var warnArr))
+            {
+                foreach (var w in warnArr.EnumerateArray())
+                {
+                    previewSection.Children.Add(new TextBlock
+                    {
+                        Text = "• " + (w.GetString() ?? ""),
+                        Foreground = ResBrush("WarningBrush"),
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 0, 0, 4)
+                    });
+                }
+            }
+
+            // Target account selection if multiple local accounts exist
+            if (prev.TryGetProperty("runtime", out var rtObj) && rtObj.TryGetProperty("accounts", out var acctArr) && acctArr.GetArrayLength() > 0)
+            {
+                var acctRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 10) };
+                acctRow.Children.Add(new TextBlock
+                {
+                    Text = T("Destination Account") + ":",
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0),
+                    FontWeight = FontWeights.SemiBold
+                });
+                var acctBox = new ComboBox { MinWidth = 340, Style = ResStyle("ThemedComboBox") };
+                foreach (var a in acctArr.EnumerateArray())
+                {
+                    var u = a.GetProperty("uid").GetString() ?? activeUid;
+                    var isAct = a.GetProperty("is_active").GetBoolean();
+                    var cnt = a.GetProperty("slot_count").GetInt32();
+                    var label = $"{u[..8]}…{u[^6..]} ({(isAct ? T("Active Runtime Account") : T("Secondary"))}, {cnt} slots)";
+                    var ci = new ComboBoxItem { Content = label, Tag = u };
+                    acctBox.Items.Add(ci);
+                    if (u == (selectedSaveTargetUid ?? activeUid)) acctBox.SelectedItem = ci;
+                }
+                acctBox.SelectionChanged += (_, _) =>
+                {
+                    if (acctBox.SelectedItem is ComboBoxItem ci && ci.Tag is string u) selectedSaveTargetUid = u;
+                };
+                acctRow.Children.Add(acctBox);
+                previewSection.Children.Add(acctRow);
+            }
+
+            // Recognized slots preview
+            if (rObj.TryGetProperty("files", out var filesArr))
+            {
+                foreach (var fItem in filesArr.EnumerateArray())
+                {
+                    var fname = fItem.GetProperty("filename").GetString() ?? "";
+                    var flabel = fItem.GetProperty("slot_label").GetString() ?? fname;
+                    var ffmt = fItem.GetProperty("format_label").GetString() ?? "";
+                    var fsz = fItem.GetProperty("size").GetInt64();
+                    previewSection.Children.Add(new TextBlock
+                    {
+                        Text = $"  {flabel} ({fname}) — {fsz / 1024.0:0.0} KiB · {ffmt}",
+                        Style = ResStyle("MonoCaptionText"),
+                        Margin = new Thickness(0, 2, 0, 2)
+                    });
+                }
+            }
+
+            var confirmBar = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var confirmBtn = ActionButton(T("Confirm & Import Saves"), async () =>
+            {
+                if (string.IsNullOrWhiteSpace(pendingSaveSource)) return;
+                var msg = T("Back up current saves and copy the selected files?");
+                if (MessageBox.Show(msg, Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                if (await Run("save-import", folder, pendingSaveSource, selectedSaveRootId ?? "-", selectedSaveTargetUid ?? activeUid) is not null)
+                {
+                    pendingSaveSource = null;
+                    pendingSavePreview = null;
+                    Build();
+                }
+            }, "PrimaryButtonStyle", Icons.Check);
+            confirmBtn.IsEnabled = canEdit;
+            confirmBar.Children.Add(confirmBtn);
+
+            var cancelPreviewBtn = ActionButton(T("Cancel"), () =>
+            {
+                pendingSaveSource = null;
+                pendingSavePreview = null;
+                Build();
+            });
+            confirmBar.Children.Add(cancelPreviewBtn);
+            previewSection.Children.Add(confirmBar);
+        }
+
+        // Detect orphaned loose saves sitting directly under <install>/save/ (invisible to NXRT!)
+        var orphanedRootFiles = Directory.Exists(saveRoot)
+            ? Directory.EnumerateFiles(saveRoot, "*.sav", SearchOption.TopDirectoryOnly)
+                .Concat(Directory.EnumerateFiles(saveRoot, "*.tmb", SearchOption.TopDirectoryOnly))
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : [];
+        if (orphanedRootFiles.Count > 0)
+        {
+            var warnCard = CardSection(
+                Page,
+                T("Unrecognized Loose Saves in save/ Root"),
+                T("The game only reads saves inside save/account/<active-account>. These loose files in save/ are ignored until mapped into the active account folder."),
+                Icons.Warning);
+            warnCard.Children.Add(new TextBlock
+            {
+                Text = string.Join(", ", orphanedRootFiles.Select(Path.GetFileName)),
+                Style = ResStyle("MonoCaptionText"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            var adoptBtn = ActionButton(T("Inspect & Map Root Saves"), async () => await InspectSaveSourceAsync(saveRoot), "PrimaryButtonStyle", Icons.Refresh);
+            adoptBtn.IsEnabled = canEdit;
+            warnCard.Children.Add(adoptBtn);
+        }
+
+        // Actual Save Inventory Table (files actually mounted under save/account/)
         var inv = CardSection(Page, "Detected Save Slots", "Live inventory of recognized save records under save/account.", Icons.NavGeometry("Saves"));
-        var files = Directory.Exists(saveRoot)
-            ? Directory.EnumerateFiles(saveRoot, "*.sav", SearchOption.AllDirectories)
-                .Concat(Directory.EnumerateFiles(saveRoot, "*.tmb", SearchOption.AllDirectories))
+        var files = Directory.Exists(accountRoot)
+            ? Directory.EnumerateFiles(accountRoot, "*.sav", SearchOption.AllDirectories)
+                .Concat(Directory.EnumerateFiles(accountRoot, "*.tmb", SearchOption.AllDirectories))
+                .Where(f => !f.Contains(".work.", StringComparison.OrdinalIgnoreCase) && !f.Contains(".journal.", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(File.GetLastWriteTime)
                 .ToList()
             : [];
 
         if (files.Count == 0)
         {
-            inv.Children.Add(new TextBlock { Text = "No save files found yet in this installation.", Style = ResStyle("FieldHintText") });
+            inv.Children.Add(new TextBlock { Text = T("No save files found yet inside the active runtime account folder."), Style = ResStyle("FieldHintText") });
         }
         else
         {
             foreach (var f in files)
             {
                 var fi = new FileInfo(f);
-                string friendly = fi.Name switch
+                var lowName = fi.Name.ToLowerInvariant();
+                string friendly = lowName switch
                 {
                     "bf3system00.sav" => "System Settings & Global Data",
                     "bf3game00a.sav" => "Auto-Save Slot",
                     "bf3game01.sav" => "Quick Save / Slot 1",
                     "bf3game02.sav" => "Manual Save Slot 2",
                     "bf3game03.sav" => "Manual Save Slot 3",
-                    _ when fi.Extension == ".tmb" => $"Save Thumbnail ({fi.Name})",
+                    _ when lowName.EndsWith(".tmb") => $"Save Thumbnail ({lowName})",
+                    _ when lowName.StartsWith("bf3game") && lowName.EndsWith(".sav") => $"Manual Save ({lowName})",
                     _ => fi.Name
                 };
+                bool inActive = string.Equals(fi.Directory?.FullName.TrimEnd('\\'), activeAccDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                string hdrDesc = DescribeSaveHeader(fi);
+
                 var row = new Grid();
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var left = new StackPanel();
                 left.Children.Add(new TextBlock { Text = friendly, FontSize = 13.5, FontWeight = FontWeights.SemiBold });
-                left.Children.Add(new TextBlock { Text = fi.Name, Style = ResStyle("MonoCaptionText") });
+                left.Children.Add(new TextBlock { Text = $"{fi.Name}  ·  {hdrDesc}", Style = ResStyle("MonoCaptionText") });
                 Grid.SetColumn(left, 0);
 
+                var acctBadge = Pill(
+                    inActive ? T("Active Account") : (fi.Directory?.Name ?? "Other"),
+                    inActive ? ResBrush("SuccessBrush") : ResBrush("WarningBrush"),
+                    HexBrush("#10211A"));
+                acctBadge.Margin = new Thickness(8, 0, 8, 0);
+                Grid.SetColumn(acctBadge, 1);
+
                 var sizePill = Pill($"{fi.Length / 1024.0:0.0} KiB", ResBrush("OuroborosBlueBrush"), HexBrush("#121B2B"));
-                sizePill.Margin = new Thickness(12, 0, 12, 0);
-                Grid.SetColumn(sizePill, 1);
+                sizePill.Margin = new Thickness(0, 0, 12, 0);
+                Grid.SetColumn(sizePill, 2);
 
                 var dateText = new TextBlock
                 {
                     Text = fi.LastWriteTime.ToString("g", CultureInfo.CurrentCulture),
                     FontSize = 12, Foreground = ResBrush("TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center
                 };
-                Grid.SetColumn(dateText, 2);
+                Grid.SetColumn(dateText, 3);
 
-                row.Children.Add(left); row.Children.Add(sizePill); row.Children.Add(dateText);
+                row.Children.Add(left); row.Children.Add(acctBadge); row.Children.Add(sizePill); row.Children.Add(dateText);
                 inv.Children.Add(new Border
                 {
                     Background = ResBrush("SurfaceInputBrush"), BorderBrush = ResBrush("BorderSubtleBrush"), BorderThickness = new Thickness(1),

@@ -9,9 +9,11 @@ import tempfile
 from datetime import datetime,timezone
 from uuid import uuid4
 
-SAVE = re.compile(r"bf3(?:game\d{2}\.(?:sav|tmb)|system\d{2}\.sav)")
+SAVE = re.compile(r"bf3(?:game\d{2}[a-z]?\.(?:sav|tmb)|system\d{2}\.sav)", re.IGNORECASE)
 PLAYER = re.compile(r"[0-9a-f]{32}")
 LIMIT = 96 << 20
+
+import save_manager as _save_manager
 
 
 def managed(root,marker):
@@ -29,16 +31,24 @@ def plain(path):
 def save_files(root):
     if not root.is_dir():
         return []
-    account=root/"account"
-    if not account.is_dir() or not plain(root) or not plain(account):
-        raise ValueError("Select a standard XC3 save directory containing the account folder.")
+    if not plain(root):
+        raise ValueError("Select a plain save directory (not a symlink or reparse point).")
     result=[]
-    for player in sorted(account.iterdir()):
-        if player.is_dir() and PLAYER.fullmatch(player.name) and plain(player):
-            meta=player.with_suffix(".meta")
-            if meta.is_file() and plain(meta):
-                result.append(meta)
-            result.extend(p for p in sorted(player.iterdir()) if p.is_file() and plain(p) and SAVE.fullmatch(p.name))
+    account=root/"account"
+    if account.is_dir():
+        if not plain(account):
+            raise ValueError("The save account directory is not a plain folder.")
+        for player in sorted(account.iterdir()):
+            if player.is_dir() and PLAYER.fullmatch(player.name) and plain(player):
+                meta=player.with_suffix(".meta")
+                if meta.is_file() and plain(meta):
+                    result.append(meta)
+                result.extend(p for p in sorted(player.iterdir()) if p.is_file() and plain(p) and SAVE.fullmatch(p.name))
+    if not result:
+        # Flat, nested, or root-with-empty-account fallback
+        roots=_save_manager._scan_dir_for_save_roots(root,strict=False,ignore_non_save=True)
+        for item in roots:
+            result.extend(Path(f["source_path"]) for f in item["files"])
     if sum(path.stat().st_size for path in result)>LIMIT:
         raise ValueError("The save selection exceeds the lightweight snapshot budget.")
     return result
@@ -83,23 +93,22 @@ def manage_saves(root,operation,external):
     if live.exists() and not plain(live):
         raise ValueError("The installation save path is not a plain folder.")
     if operation=="list":
-        return {"saves":[{"name":path.name,"modified":datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat()}
-                         for path in save_files(live) if path.suffix==".sav"]}
+        data=_save_manager.list_live_saves(root,strict=False)
+        return {
+            "saves":[{"name":s["name"],"modified":s["modified"],"uid":s["uid"],
+                      "is_active_account":s["is_active_account"],"slot_label":s["slot_label"],
+                      "size":s["size"],"version":s["version"],"format_label":s["format_label"]}
+                     for s in data["saves"]],
+            "active_uid":data["active_uid"],
+            "accounts":data["accounts"],
+            "orphaned_root_files":data["orphaned_root_files"],
+        }
     if operation in ("backup","export"):
-        if operation=="backup":
-            backups=safe_folder(root,"save-backups")
-            external=backups/(datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")+"-"+uuid4().hex[:8])
-        if external.exists() and (not external.is_dir() or not plain(external) or any(external.iterdir())):
-            raise ValueError("Select a new or empty save export folder.")
-        return {"files":copy_saves(live,external),"destination":str(external)}
-    if not save_files(external):
-        raise ValueError("No recognized XC3 save files found in the source.")
-    current=save_files(live)
-    if current:
-        snapshot=manage_saves(root,"backup",None)["destination"]
-    else:
-        snapshot=None
-    return {"files":copy_saves(external,live),"backup":snapshot}
+        target=None if operation=="backup" else external
+        return _save_manager.backup_live_saves(root,dest=target)
+    if operation in ("import","restore"):
+        return _save_manager.import_saves(root,external,strict=False,legacy_preserve_uid=True)
+    raise ValueError(f"Unsupported save operation: {operation}")
 
 
 def remove_artwork(root,profile):
@@ -117,5 +126,9 @@ def remove_artwork(root,profile):
 def redact(text):
     home=str(Path.home())
     text=re.sub(re.escape(home),"<user-home>",text,flags=re.IGNORECASE)
+    text=re.sub(r"(?i)(?:[A-Z]:)?[\\/]Users[\\/][^\\/\r\n\"'|<>;,]+","<user-home>",text)
+    text=re.sub(r"(?i)(account[\\/])[0-9a-f]{32}",r"\1<account-uid>",text)
+    text=re.sub(r"(?i)[0-9a-f]{32}(\.meta|\.work\.\d+|\.journal\.\d+)",r"<account-uid>\1",text)
+    text=re.sub(r"(?i)(account[_-]?uid|uid)\s*[:=]\s*[0-9a-f]{16,32}",r"\1=<account-uid>",text)
     text=re.sub(r"(?i)[A-Z]:[\\/][^\r\n\"'|<>;,]+","<local-path>",text)
     return re.sub(r"(?i)(token|password|key)\s*[:=]\s*\S+",r"\1=<redacted>",text)
