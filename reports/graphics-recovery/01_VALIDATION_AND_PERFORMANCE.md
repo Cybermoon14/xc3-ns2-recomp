@@ -1,5 +1,32 @@
 # Graphics recovery — validation and performance
 
+## R3 scoped verification
+
+| Item | Result |
+| --- | --- |
+| Runtime source | 63edbf261ac51fe994a3cbbe76603ab658edf2bf on feature/graphics-fidelity-recovery |
+| Runtime SHA-256 | 703718245b57d53b646c2cfa0ebdf72eb3adb242d3feabaa5efc333b70c633f0 |
+| R2 rollback | acaa94ae47e1105ad3a756b3d0cc79235555d819 and the existing graphics-recovery-r2-candidate |
+| R3 launcher | M:\Project Ouroboros\Builds\graphics-recovery-r3-candidate\launcher\xc3-launcher.exe |
+| Base resources | Identical sealed 30,776-entry pack, matching catalog, RELR manifest and both pretranslated mod caches |
+| Isolated state | Copied all 12 save files and the R2 PS5, PS4 and Xbox artwork bundles. Both general game mods start disabled. |
+| Build | Incremental Windows link with existing lifted objects and pinned libraries. WPF Release publish passed using a clean temporary source copy on M:. |
+
+| Case | Result |
+| --- | --- |
+| 1. Fixed 1080p boot policy | Link-only audit applied both tables and the DRS-only threshold. The audit matched 121,042 guest relocations and ended before gameplay. |
+| 2. Dynamic boot policy | Link-only audit retained the default. |
+| 3. Incompatible attachment profile | Link-only audit reported the configuration requirement and fell back to dynamic. |
+| 4. Scene telemetry transition | Native fixture reported unavailable, Spatial 960×540, TAAU 1920×1080 and expiration of stale data. |
+| 5. Trace occlusion scope | Native fixture verified three matching query begin/end indices and the disabled case. |
+| 6. Automatic sampler-bias transition | Existing R2 native fixture passed the dynamic-only sampler case. |
+| 7. PS5 and RomFS mod coexistence | Existing native fixture mounted 12 base and two DLC04 PS5 records and validated Nia's base and Mio's DLC03 extents against the staged assets. |
+| 8. Candidate integrity | Launcher backend returned ready. Byte checks matched the base pack, catalog, RELR, copied save, controller art and both packages and shader caches. |
+
+The owner confirmed R2 PlayStation prompts and satisfactory gameplay performance. R3 gameplay, effective fixed resolution across a field route, matched Spatial/TAAU clarity, Nia flicker and performance remain owner acceptance checks. Neither a gameplay session nor the full regression suite ran from automation. No NUP extraction, shader-corpus regeneration or reinstall was needed. The R3 candidate reads the prepared inputs in M:/Nova pasta and writes to its own sandbox.
+
+Local evidence is in Documentation/Evidence/graphics-recovery/r3 and Temp/graphics-recovery-r3 on M:.
+
 ## R2 — scoped verification
 
 - **Runtime SHA-256** `bd18bad97ae4abc8e76b231b53b6795455aa0862cae2d2811979a0d598401804`. Incremental Ninja configuration recompiled the replay and six generated host units, then linked using the same lifted game objects and pinned libraries. The WPF launcher, 30,776-module base pack, mod reflection fix and RELR table came from the verified checkpoint. R2 occupies about 515 MiB before use.

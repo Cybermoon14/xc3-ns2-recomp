@@ -1,5 +1,35 @@
 # Graphics recovery — root causes and fixes
 
+## R3 scene resolution and mod trace
+
+### Guest, reconstruction and presentation
+
+| Stage | R2 observation or verified behavior |
+| --- | --- |
+| Monolith resolution controller | Local main NSO build D93B70BCB9347C11. The update at main+0xfccaa0 compares a guest load value to a 94.0 threshold and applies hysteresis. It clamps the scene level to 0–4 before calling main+0xfcc8a0. At level 4 it can also switch the guest's emergency rendering state. |
+| Guest scene dimensions | The calculation has two table-backed NVN2 branches at main+0xfcc960 and main+0xfcc9f8. Their five entries lower the active scene scale. The emergency flag written at main+0xfccc2c is read by guest render reconfiguration at main+0x10840cc and main+0x1084140. |
+| Host attachment scale | The native 1080p profile logged 1.500 for scene attachments and 1.000 for output. The first 1280×720 guest reconstruction region produced a 1920×1080 host input. The host did not switch its presentation size when scene resolution changed. |
+| Primary geometry | Frame 3430 shows 960×540 Vulkan G-buffer color, depth, motion attachment, viewport and scissor on Nia's geometry. A Vulkan resize or final stretch cannot account for a reduction already visible at this stage. |
+| Auxiliary passes | The same trace includes distinct shadow, reduced-resolution color/particle buffers and a larger allocated presentation image. Allocated extent and the active subrectangle can differ. |
+| Reconstruction | The replay clamps the guest evaluation subrectangle against the actual image, then maps it by that attachment's host scale. Both Spatial and TAAU take that same region. R2 recorded 1920×1080, 1824×1026, 1680×948, 1536×864 and 960×540 inputs while reconstructing to 1920×1080. |
+| Post-processing and presentation | The native profile's existing path composes the 1920×1080 output and preserves the UI. Frame 3430 records the existing NDSR bypass copy at 1920×1080 even though the presentation texture was allocated larger. The swapchain remained 1920×1080. |
+
+The game controls the scene sizing that precedes the Windows reconstruction. The host attachment multiplier explains the mapping from guest pixels to host pixels. The lowest R2 observation is half the requested host scene in each dimension, consistent with a 640×360 guest region at the logged 1.500 scale. Independent code for the same NSO identifies the guest's reconstruction input bounds check and confirms that the NVN optimal-settings query advertises a valid range. A narrow range can skip evaluation while the guest still renders other sizes. R3 leaves this negotiation intact. [Same-build upstream analysis](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/pulls/868) · [Guest render-size calculation](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/pulls/871)
+
+The R2 trace did not record the raw load sample, which guest branch was active at the 960×540 transition, or the emergency flag value. The precise frame workload and the contributions of host pacing and timer accuracy remain open. R3 changes the build-verified guest data for the fixed policy. It pins both table-backed branches to their existing level-zero scales and raises the controller-only load threshold so it does not escalate into the emergency branch during normal frame timing. The dynamic policy retains the original tables and threshold. The game still allocates its scene, depth, motion and auxiliary resources and sets the projection and view rectangles. No 720p, 900p, 1440p, 4K or dynamic-bound selector is exposed because the equivalent supported Windows render path has not been established.
+
+The F10 panel now reports requested policy, measured pre-reconstruction scene pixels, measured scale against presentation, presentation size and active reconstruction. It leaves the scene unavailable when no recent reconstruction ran and flags a size mismatch in fixed mode. The launcher and F1 share [upscale] internal_resolution and retain the existing dynamic default. The fixed mode requires the Native attachment profile and 1920×1080 game output.
+
+### Camera-motion clarity
+
+Static inspection found guest motion-blur shaders and material controls. The trace did not attribute the camera blur to a particular pass. The adapter takes guest jitter, depth and motion vectors. Built-in TAAU uses history and Spatial skips it. R3 keeps the temporal coefficients, history behavior, sampler bias policy and sharpening. The matched presets keep automatic mip bias off in all three runs. Existing temporal dumps can compare the sampled scene, the reconstruction result and the copy into the game's output texture. Review those stages during the same pan before changing any motion-blur control.
+
+### Nia capture
+
+The owner ran the R2 Trace with only Nia enabled in Origin Interior, Hangar, Lower: Main Gate. The captured 960×540 G-buffer color shows breakup on the outfit before reconstruction. The presented image also shows fragmented pixels on the model. The trace matched 36 fragment draws against the outfit shader catalog across the frame. Examples #702–706 use depth EQUAL with depth writes off, all sample-mask bits set and blending off. The referenced fragment programs in those draws do not discard. Other outfit draws use shader discard, including #707–710, and some use depth writes. These states identify investigation points. A single compact modded frame cannot determine whether depth coverage, discard conditions, resources or a texture-streaming difference produced the visible holes.
+
+R2's query scope wrote the query index before initializing the index member. Initialization then reset the value to zero. The destructor closed index zero for every draw, so no reliable counts returned from the 4,611-query trace. R3 initializes the index before beginning the query. The fix applies to all traced draws, including Mio. It changes diagnostic behavior only. The exact offending draw and a rendering correction still require comparable vanilla and modded evidence. Preserve depth, alpha, dithering, shader reflection and material behavior while gathering it.
+
 ## R2 owner evidence and corrections
 
 The owner confirmed that vanilla Nia's original clothing renders correctly and that disabling the replacement eliminates its flicker. The replacement's outfit and textures appear, but fragments and edges intermittently break up. Spatial produced little visible improvement over TAAU. The owner reported satisfactory performance with the previous candidate.

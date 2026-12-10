@@ -1,5 +1,33 @@
 # Graphics recovery — owner gameplay checks
 
+## R3 owner comparisons
+
+Open the [R3 launcher](<M:/Project Ouroboros/Builds/graphics-recovery-r3-candidate/launcher/xc3-launcher.exe>) or use the command below. Both general game mods start off and the completed save is already copied. Leave the mods off for the two graphics comparisons.
+
+1. Run Dynamic, close the game, then run FixedTAAU. Load the same save and repeat the same route and camera pan under the same frame cap. In the detailed F10 panel, record **3D scene** and **Output**. A successful fixed run reports a 1920×1080 scene through the whole route. Keep any mismatch log.
+2. Run FixedTAAU and FixedSpatial separately. Compare identical pans only while both report a 1920×1080 scene and output. Record edge smearing, trails revealed behind the characters, stationary detail and the performance you see. These presets use matching sampler bias. Check the active reconstruction row to confirm each path.
+
+~~~powershell
+$r3 = 'M:\Project Ouroboros\Builds\graphics-recovery-r3-candidate'
+& "$r3\Compare.cmd" Dynamic
+& "$r3\Compare.cmd" FixedTAAU
+& "$r3\Compare.cmd" FixedSpatial
+~~~
+
+Each command waits for the game to close and copies the boot log to sandbox/logs under its case name. Run them one at a time. In Graphics, **Internal Resolution Policy** selects Dynamic or Fixed 1920 x 1080 for the next launch. Use the native attachment profile and 1920×1080 game output for Fixed.
+
+The R2 Nia trace is already archived. To confirm the character outcome on R3, compare original Nia with both mods off, then enable only Nia and restart. Use the same distance, lighting and pose at measured 1920×1080. If the artifact remains, the corrected existing Trace can record one frame there. **Mio stays disabled for that capture.** The optional Detail argument adds uniform and texture bindings. Start it alone in a separate run and leave the game open for several seconds after the scheduled frame so the trace finishes.
+
+~~~powershell
+& "$r3\Compare.cmd" Trace 75 Detail
+~~~
+
+For a pre/post comparison of a camera pan, start FixedTAAU or FixedSpatial with the optional Dump argument. While panning, create its marker in a second PowerShell window, using the matching case name. The existing adapter writes two consecutive frames as dlss_*_in.png, dlss_*_out.png and dlss_*_frame.txt in the sandbox. Archive those files with the case name before the next capture. Keep the optional dump disabled for the performance check.
+
+~~~powershell
+New-Item -ItemType File -Path "$r3\sandbox\logs\capture-FixedTAAU.trigger"
+~~~
+
 ## R2 quick checks
 
 Open `M:\Project Ouroboros\Builds\graphics-recovery-r2-candidate\launcher\xc3-launcher.exe`. Both game mods start disabled. The copied save and the selected PlayStation 5 profile are ready. Check F1 **Controls** after startup for **Active Prompt Profile: PlayStation 5** and the PlayStation glyphs. If testing **Automatic** or another profile, use **Apply & Save**, exit, and reopen the game. Confirm the same prompts with Nia enabled.
