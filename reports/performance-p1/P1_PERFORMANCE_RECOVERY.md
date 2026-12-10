@@ -95,3 +95,37 @@ After ~2 minutes of identical gameplay in each candidate, compare `sandbox\boot.
 - `nvn.pool: mirror_capture time` (`poll` ms/capture at submit)
 - `nvn.pool: mirror_capture, last 10 s` (`>64 MiB` escapes and `first-use pages copied again`)
 - `hitch: per frame` (`replay` ms, mean FPS, 1% low FPS)
+
+
+## P2 — Pool fallback, command replay, and pipeline cache
+
+The P2 branch is `feature/performance-recovery-p2`, based on `32868fb1dacfdc28ea6f7c1bb1758d1e1a203594`. The runtime is built from `d0f94086e60d56f5c8cae62895c84fd562a15fe1` (pool/replay) and `2a0926857ed46f7ddf233fd4a22b0fd0b90f4693` (Vulkan pipeline cache). P1.1 remains the comparison and rollback reference at `graphics-performance-p1-candidate`. The earlier P1 source remains at `a30afe6`.
+
+- **Large pool bindings.** The `TooBig` counter behind the title-screen baseline of about 708 escapes per frame combines two cases in `plan_bind`. Binds can exceed the 64 MiB page cap or extend past the selected mirror chunk, which is 32 MiB plus overlap under the current profile. The counter measures decisions. It supplies neither the accessed byte range nor a PCIe bandwidth measurement. Reflection can establish whether a graphics SSBO may write, but cannot establish a safely smaller byte range for an arbitrary shader. The 101 MiB-class ranges keep their existing host fallback and full declared coverage. Repeated exact imported spans reuse the previous lookup. There are no new device-local buffers, changes to the mirror budget, or changes to the descriptor range.
+- **Replay and coherence.** A repeated GPU write range already stamped with the current nonzero submission serial skips rewriting those page serials. Invalidation bits, the page request mask, counters and writeback stay on their original paths. When a write stales a mirror, replay preserves the descriptor invalidation and revisits all VBs that could need a new resolution, including snapshots, failed/partial binds and any bind at or below the actual mirror cap. A complete oversized host VB can keep its existing binding while its address, range and stride agree. Command-buffer changes and binding edits still force the normal rebind path. P1.1 retains x86-64-v3, `ww_gap_words = 256`, `mirror_valid_s = 20` and lazy VAMM.
+- **Pipeline stalls.** Earlier P1 had individual blocking creations of 508–551 ms. With the existing large-cache threshold, a short session could create an expensive pipeline and exit with fewer than 300 new entries, so its driver cache would never be saved. P2 marks successful blocking graphics pipeline builds that take at least 50 ms and requests an orderly-exit save even below that threshold. The cache snapshot and publication are ordered. A failed snapshot or file operation retains the pending save state and preserves the previous file. Existing shader/pipeline formats, background thresholds, and the first-encounter compilation path are preserved. The owner A/B should report repeated-session cache behavior separately from the first encounter.
+- **NVIDIA and memory.** The DLAA delta on P1.1 was 1.17 ms and 432 MiB of private commit. The pinned Streamline guide documents that DLSS alpha upscaling is opt-in. The inspected NXRT integration leaves it off, while the output is composited as RGBA. The SDK alpha pass and synchronization therefore stay as they are. The GPU memory path adds only bounded per-pool bookkeeping. There is no P2 RAM, VRAM, FPS or hitch reduction measurement yet. [Streamline 2.14.16 DLSS programming guide](https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/docs/ProgrammingGuideDLSS.md)
+
+### P2 focused verification
+
+| Check | Result |
+| --- | --- |
+| Pool and replay guards | Passed native fixture using the pinned bind planner and generated P2 blocks. Covers cap versus chunk crossing, exact and failed import lookup, overlapping writes across submission serials, and eligibility for retaining an oversized VB. It exercises the CPU-side decisions. |
+| Vulkan cache publication | Passed native fixture of the generated save and flush logic with mocked Vulkan responses and real Windows I/O. Below-threshold ordinary cache stayed put. An expensive pending write survived a failed snapshot and a locked destination, then replaced the previous file on retry. Live driver cache effectiveness remains open. |
+| Incremental build and packaged `--link-audit` | Reused 153 lifted objects. The packaged binary returned 0, matched 121,042/121,042 RELR words, registered seven lifted modules and verified thread isolation plus vanilla RomFS and an ARD read past 4 GiB. The audit ran zero game frames. |
+| Receipt and protected artifacts | `backend.py verify` returned `health=ready` with zero failures. Shader pack has 30,776 entries and SHA-256 `de4e80e45b13bbab32c1982e3efa8b3e0d9c707eaf5ab5d0d14f708260f7d18a`. Checked the launcher paths, byte-matched the save, mod/artwork and NVIDIA dependency copies, and rehashed protected P1.1/R4/production files from the pre-copy manifest. |
+| Owner A/B preparation | `Compare-P2.ps1 -PrepareOnly` produced identical SHA-256 manifests for 34 starting files across both runs, with distinct executable hashes and scratch cleanup. Gameplay awaits owner validation. |
+
+Candidate launcher `M:\Project Ouroboros\Builds\graphics-performance-p2-candidate\launcher\xc3-launcher.exe`. Packaged `runtime\xc3.exe` SHA-256 `c1e2c0cd29bb5221db88015a93cf9241564f72a2692d3f5c615a8c78e825e578`, 181,264,384 bytes. The package is approximately 840.60 MiB. Its default is Fixed 1920×1080, TAAU, 60 FPS, VSync on, Frame Generation off and both general mods disabled. The P1.1 launcher was copied byte-for-byte. The link audit and integrity checks do not exercise the launcher GUI or verify an actual rendered frame.
+
+### Owner A/B checklist
+
+Close both launchers and the game before starting the pair. Run this command in PowerShell. It starts P1.1 in a scratch copy and prompts before starting P2 from the same save, configuration and pipeline cache seed. It stores each run under `sandbox\logs\ab-*\` with separate boot logs, soak samples and starting hashes.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'M:\Project Ouroboros\Builds\graphics-performance-p2-candidate\Compare-P2.ps1'
+```
+
+1. Wait for the animated title to settle and leave it running for 30 seconds. In F10 verify **actual scene 1920×1080** and TAAU.
+2. Load the same copied save, follow the same open-field route and spend about 30 seconds in the same heavy fight. Repeat the route and encounter in the same session. Record the time for each segment so it can be matched to the log. Keep the settings and camera route the same in both executables.
+3. Compare steady title, field and combat separately. Use `hitch`/`nvn.gprof` for mean FPS, 1% low, worst spikes, render-thread idle and replay. Use `soak.jsonl` for P99 and frame count (P95 only when available from frame-time samples), `private` for private commit, and `ws` for physical working set. Use the F10 VRAM reading and available system memory at the same points. If already collecting hard faults, use the per-process hard faults/sec from Windows Resource Monitor. Divide pool escapes and stale invalidations by the frames in the corresponding time window. Keep the first traversal and repeat separate, and note the cache state before comparing across independent sessions. The 50.3 FPS / 19.87 ms P1.1 title result is historical baseline evidence. The target is 60 FPS / 16.67 ms on the same hardware.

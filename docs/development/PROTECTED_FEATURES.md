@@ -4,6 +4,7 @@ This registry records implemented behavior and the limits of its evidence. Each 
 
 | Checkpoint | Evidence |
 | --- | --- |
+| `d0f9408` / `2a09268` | [P2 pool/replay and Vulkan cache verification](../../reports/performance-p1/P1_PERFORMANCE_RECOVERY.md#p2-focused-verification). Candidate and native checks passed. Owner gameplay and measured frame pacing are pending. |
 | `feature/graphics-fidelity-r4` | [Graphics Recovery R4 Switch 1 NVN1 Z-prepass alignment verification](../../reports/graphics-recovery/01_VALIDATION_AND_PERFORMANCE.md#r4-scoped-verification) (5 targeted checks passed; owner gameplay acceptance in Origin Interior pending). |
 | `63edbf2` | [Graphics Recovery R3 boot, telemetry and candidate checks](../../reports/graphics-recovery/01_VALIDATION_AND_PERFORMANCE.md#r3-scoped-verification). Owner gameplay acceptance remains open. |
 | `acaa94a` | [Graphics Recovery R2 build, fixtures and remaining limits](../../reports/graphics-recovery/01_VALIDATION_AND_PERFORMANCE.md#r2--scoped-verification). Includes native RomFS coexistence using the compiled R2 objects. |
@@ -26,7 +27,7 @@ Paths in the source column are repository-relative unless identified as pinned N
 | Lazy VAMM | Historically verified in R5. Working commit unpinned | `tools/patch_r5_stability.py`, `runtime/first_boot/boot.cpp` | `[memory] vamm_lazy_commit`, guest page-fault and ensure paths | Historical R5 paired and sustained private-commit results. Compare private commit and playable transitions under the same load. |
 | Audio playback | Historically exercised in R5. Working commit unpinned | `runtime/first_boot/boot.cpp` and pinned NXRT audio services | XAudio2, `[audio] out_latency_ms`, game audio and media libraries | Reported zero underruns in scoped R5 runs. Check field sound and one transition or movie. Comprehensive device coverage remains open. |
 | Video playback | Historically exercised in R4. Working commit unpinned | `runtime/windows_native/CMakeLists.txt`, `tools/audit_xc3_media.py` and pinned NXRT video services | FFmpeg, VP9/Vorbis and supporting DLLs per receipt, `[media]`, prepared movie files | Earlier opening-media evidence. Test a movie through transition to gameplay and record audio sync when media changes. |
-| Frame pacing and performance | Owner reported satisfactory gameplay in R2. R5 measured in selected routes | `tools/patch_r3_dispatch.py`, `tools/patch_r3_graphics_recovery.py`, `tools/patch_r5_stability.py` | Refresh and present mode, `controls.ini` frame cap, shader/pipeline caches, guest memory, GPU and scene | Compare the same warm route and input resolution, frametime and 1% lows. R3 fixed-resolution performance still needs the matched owner check. |
+| Frame pacing and performance | P1.1 controlled title comparison at `32868fb`. P2 focused pool, replay and cache fixtures at `d0f9408` and `2a09268` | `tools/patch_p1_performance.py`, `tools/patch_p2_pipeline.py`, `tools/patch_r5_stability.py` | Fixed 1920×1080 or matched measured scene size, `controls.ini` frame cap and VSync, guest pools, shader and pipeline caches | P1.1 title result was 50.3 FPS with TAAU. P2 owner A/B covers title, warm traversal and heavy combat with the same actual resolution, save and initial cache. |
 
 ## Graphics
 
