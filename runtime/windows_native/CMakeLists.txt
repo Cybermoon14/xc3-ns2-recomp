@@ -270,6 +270,8 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
       INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../first_boot")
     set_property(SOURCE "${scene_overlay}" APPEND PROPERTY
       INCLUDE_DIRECTORIES "${dependencies}/imgui/backends")
+    set_property(SOURCE "${scene_texture}" APPEND PROPERTY
+      INCLUDE_DIRECTORIES "${vendor}/tools/tiling/include" "${vendor}/tools/textures/include")
   endif()
   option(OUROBOROS_TEMPORAL_PROBE "Compile safe opt-in temporal stage readbacks" OFF)
   if(OUROBOROS_TEMPORAL_PROBE)

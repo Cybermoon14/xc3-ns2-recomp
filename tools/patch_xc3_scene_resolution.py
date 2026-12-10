@@ -46,7 +46,7 @@ def patch_overlay(src: str) -> str:
 
 
 def patch_texture(src: str) -> str:
-    src = '#include "xc3_scene_resolution.h"\n' + src
+    src = replace_once(src, '#include "nxrt/config.h"', '#include "nxrt/config.h"\n#include "xc3_scene_resolution.h"')
     return replace_once(
         src,
         '        const std::string key = nxrt::config_get_str("upscale", "render_quality", "");',
