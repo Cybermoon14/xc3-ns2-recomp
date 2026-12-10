@@ -1,4 +1,4 @@
-"""Adapt the pinned NXRT full performance overlay for XC3."""
+"""Adapt NXRT's performance overlay and attachment profile for XC3 scene resolution."""
 from argparse import ArgumentParser
 from pathlib import Path
 
@@ -45,10 +45,24 @@ def patch_overlay(src: str) -> str:
 """ + src[end:]
 
 
+def patch_texture(src: str) -> str:
+    src = '#include "xc3_scene_resolution.h"\n' + src
+    return replace_once(
+        src,
+        '        const std::string key = nxrt::config_get_str("upscale", "render_quality", "");',
+        '''        // The fixed guest scene uses the native attachment scale. Keep the
+        // user's stored attachment profile for subsequent dynamic launches.
+        const std::string key = ouroboros::scene_resolution::fixed_applied()
+                                    ? "native" : nxrt::config_get_str("upscale", "render_quality", "");''',
+    )
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("overlay", type=Path)
+    parser.add_argument("texture", type=Path)
     args = parser.parse_args()
-    source = (args.runtime / "src/gfx/overlay.cpp").read_text(encoding="utf-8")
-    write_changed(args.output, patch_overlay(source))
+    source = args.runtime / "src/gfx"
+    write_changed(args.overlay, patch_overlay((source / "overlay.cpp").read_text(encoding="utf-8")))
+    write_changed(args.texture, patch_texture((source / "nvn/nvn_gpu_texture.cpp").read_text(encoding="utf-8")))

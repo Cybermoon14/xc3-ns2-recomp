@@ -28,9 +28,8 @@ bool fixed_applied() { return fixed_active; }
 
 void apply_guest_policy(const nxrt::Module& main) {
     if (!fixed_requested()) return;
-    if (nxrt::config_get_str("upscale", "render_quality", "native") != "native" ||
-        nxrt::config_get_str("am", "resolution", "") != "1920x1080") {
-        NXLOG_W("xc3.scene", "fixed 1080p requires the native attachment profile and 1920x1080 game output");
+    if (nxrt::config_get_str("am", "resolution", "") != "1920x1080") {
+        NXLOG_W("xc3.scene", "fixed 1080p requires 1920x1080 game output");
         return;
     }
 

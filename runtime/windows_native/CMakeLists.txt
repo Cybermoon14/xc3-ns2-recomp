@@ -258,13 +258,15 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     endif()
     set(scene_patch "${workspace}/tools/patch_xc3_scene_resolution.py")
     set(scene_overlay "${CMAKE_CURRENT_BINARY_DIR}/overlay_scene.cpp")
-    add_custom_command(OUTPUT "${scene_overlay}"
-      COMMAND "${Python3_EXECUTABLE}" -B "${scene_patch}" "${vendor}/runtime" "${scene_overlay}"
-      DEPENDS "${scene_patch}" "${r3_temporal_patch}" "${vendor}/runtime/src/gfx/overlay.cpp" VERBATIM)
-    target_sources(xc3 PRIVATE "${scene_overlay}" ../first_boot/xc3_scene_resolution.cpp)
+    set(scene_texture "${CMAKE_CURRENT_BINARY_DIR}/nvn_gpu_texture_scene.cpp")
+    add_custom_command(OUTPUT "${scene_overlay}" "${scene_texture}"
+      COMMAND "${Python3_EXECUTABLE}" -B "${scene_patch}" "${vendor}/runtime" "${scene_overlay}" "${scene_texture}"
+      DEPENDS "${scene_patch}" "${r3_temporal_patch}" "${vendor}/runtime/src/gfx/overlay.cpp"
+              "${vendor}/runtime/src/gfx/nvn/nvn_gpu_texture.cpp" VERBATIM)
+    target_sources(xc3 PRIVATE "${scene_overlay}" "${scene_texture}" ../first_boot/xc3_scene_resolution.cpp)
     set_property(SOURCE "${r3_temporal_cpp}" ../first_boot/boot.cpp ../first_boot/xc3_play_ui.cpp
       APPEND PROPERTY COMPILE_DEFINITIONS OUROBOROS_SCENE_RESOLUTION=1)
-    set_property(SOURCE "${r3_temporal_cpp}" "${scene_overlay}" APPEND PROPERTY
+    set_property(SOURCE "${r3_temporal_cpp}" "${scene_overlay}" "${scene_texture}" APPEND PROPERTY
       INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../first_boot")
     set_property(SOURCE "${scene_overlay}" APPEND PROPERTY
       INCLUDE_DIRECTORIES "${dependencies}/imgui/backends")

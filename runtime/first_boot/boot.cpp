@@ -479,6 +479,11 @@ int run(const std::filesystem::path& exefs, const std::filesystem::path& content
         require_registered(image, descriptor);
     }
     milestone("all seven NSO mapped and registered", 2);
+    const auto main = nxrt::module_by_name("main");
+#ifdef OUROBOROS_SCENE_RESOLUTION
+    // Decide the guest policy before the renderer can cache its attachment scales.
+    ouroboros::scene_resolution::apply_guest_policy(*main);
+#endif
 #ifdef OUROBOROS_VULKAN
     if (!audit_only) {
         ouroboros::start_vulkan();
@@ -510,10 +515,6 @@ int run(const std::filesystem::path& exefs, const std::filesystem::path& content
                 image->name().c_str(), stats.relative, stats.to_other_module, stats.to_weak_null,
                 stats.to_stub, stats.unhandled, stats.out_of_range);
     }
-    const auto main = nxrt::module_by_name("main");
-#ifdef OUROBOROS_SCENE_RESOLUTION
-    ouroboros::scene_resolution::apply_guest_policy(*main);
-#endif
     if (audit_only) {
         verify_relr(true);
         probe_tls_threads(stack_size);

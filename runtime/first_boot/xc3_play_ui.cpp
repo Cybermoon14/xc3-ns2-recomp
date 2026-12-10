@@ -761,7 +761,7 @@ void draw_tab_graphics(UiState& u) {
     const char* internal_labels[] = {"Dynamic Resolution", "Fixed 1920 x 1080"};
     int internal_i = u.extra_edit.fixed_internal ? 1 : 0;
     if (card_choice(u, "internal_resolution", "Internal Resolution Policy",
-                    "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.",
+                    "Fixed 1080p uses the native attachment profile and requires 1920 x 1080 game output. Requires restart.",
                     internal_labels, 2, internal_i)) {
         u.extra_edit.fixed_internal = internal_i == 1;
         u.dirty = true;

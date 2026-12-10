@@ -2,7 +2,7 @@
   "Dynamic Resolution": "Dynamic Resolution",
   "Fixed 1920 x 1080": "Fixed 1920 x 1080",
   "Internal Resolution Policy": "Internal Resolution Policy",
-  "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.": "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.",
+  "Fixed 1080p uses the native attachment profile and requires 1920 x 1080 game output. Requires restart.": "Fixed 1080p uses the native attachment profile and requires 1920 x 1080 game output. Requires restart.",
   "Spatial": "Spatial",
   "Bilinear reconstruction without temporal history.": "Bilinear reconstruction without temporal history.",
   "Render Target Profile": "Render Target Profile",

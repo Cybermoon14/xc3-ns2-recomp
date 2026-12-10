@@ -1164,7 +1164,7 @@ public partial class MainWindow
         internalRow.Children.Add(internalResolution);
         internalRow.Children.Add(new TextBlock
         {
-            Text = T("Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart."),
+            Text = T("Fixed 1080p uses the native attachment profile and requires 1920 x 1080 game output. Requires restart."),
             Style = ResStyle("FieldHintText"),
             TextWrapping = TextWrapping.Wrap
         });

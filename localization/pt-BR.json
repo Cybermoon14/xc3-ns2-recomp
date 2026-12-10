@@ -2,7 +2,7 @@
   "Dynamic Resolution": "Resolução dinâmica",
   "Fixed 1920 x 1080": "1920 x 1080 fixos",
   "Internal Resolution Policy": "Política de resolução interna",
-  "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.": "O modo fixo requer o perfil nativo e saída do jogo de 1920 x 1080. Requer reiniciar.",
+  "Fixed 1080p uses the native attachment profile and requires 1920 x 1080 game output. Requires restart.": "O modo fixo usa o perfil nativo e requer saída do jogo de 1920 x 1080. Requer reiniciar.",
   "Spatial": "Espacial",
   "Bilinear reconstruction without temporal history.": "Reconstrução bilinear sem histórico temporal.",
   "Render Target Profile": "Perfil dos alvos de renderização",
