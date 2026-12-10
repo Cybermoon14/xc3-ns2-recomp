@@ -50,6 +50,14 @@ def patch_api_program(src: str) -> str:
 
 
 def patch_nvn_replay(src: str) -> str:
+    # The begin call writes the query index. Initialize it before constructing
+    # the scope, so the destructor ends the same query instead of always index 0.
+    src = replace_once(src, """struct DrawOccScope {
+    bool on;
+    uint32_t q = 0;
+    DrawOccScope() : on(draw_occ_begin(&q)) {}""", """struct DrawOccScope {
+    uint32_t q = 0;
+    bool on = draw_occ_begin(&q);""")
     src = src.replace("\r\n", "\n")
     # 1. Deduplicate storage-image no-storage-view warning per (shader, tex_id) so diagnostic info is
     # preserved without 10,000+ repeated log writes per combat encounter.
