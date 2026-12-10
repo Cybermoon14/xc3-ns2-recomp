@@ -1,5 +1,13 @@
 # Graphics recovery — validation and performance
 
+## R4.1 NVIDIA dependency manager
+
+The Graphics page integrates the existing Streamline 2.14.16 backend for download, verified local ZIP import, repair and rollback. The official x64 archive SHA-256 is `32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b`. The manager verifies the production DLLs and accompanying notices before switching the local configuration. The candidate uses the byte-identical R4 runtime. Frame generation stays off in the candidate configuration.
+
+The previously completed targeted checks passed for the live official download, archive and payload integrity, corrupt ZIP rejection, repair, rollback and verified reuse, plus missing-DLL fallback, preservation of FSR selection and rendered-mode parsing. The installer source matches that tested checkpoint byte for byte. This follow-up rebuilt the launcher and verified its actual Graphics page on RTX 3060 with the dependencies present. The DLAA shortcut drafts Fixed 1080p. Quality, Balanced and Performance explicitly draft Dynamic plus the corresponding attachment profile. The SDK chooses the compatible mode from the actual dimensions. The ordinary DLSS tile preserves the resolution policy.
+
+The existing F10 panel continues to show measured scene input, output and effective reconstruction. The Graphics page indicates missing-dependency fallback and shows the last rendered provider. There is no separate native F10 fallback label in the reused R4 runtime. Real DLAA and DLSS evaluation, visual quality, frame pacing and performance remain owner gameplay checks. The R4.1 camera-fade pass lacks a trace of the exact black frame. Nia remains experimental.
+
 ## R4.1 paused investigation checkpoint (`experimental` Mod Nia)
 
 | Item | Result |

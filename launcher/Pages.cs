@@ -860,6 +860,139 @@ public partial class MainWindow
     }
 
     // ==================== 03. GRAPHICS (COMPLETE RESTRUCTURING) ====================
+    private bool graphicsDependencyBusy;
+    private static readonly Lazy<string?> DetectedRtx = new(NvidiaReconstruction.DetectRtx);
+
+    private void AddNvidiaDependencies(Panel parent, string? directory, bool canEdit)
+    {
+        bool present = NvidiaReconstruction.FilesPresent(directory);
+        bool rollback = NvidiaReconstruction.CanRestore(folder, directory);
+        var hardware = DetectedRtx.Value;
+        var section = CardSection(parent, T("NVIDIA graphics dependencies"), null, Icons.Chip);
+        string state = present ? T("Dependencies present") : T("Dependencies missing · TAAU fallback");
+        var observed = ReadBootTelemetry().UpscalerActive ?? T("No rendered scene recorded");
+        section.Children.Add(new TextBlock
+        {
+            Text = (hardware ?? T("No NVIDIA RTX adapter detected")) + " · " + state + "\n"
+                + T("Last rendered scene") + " · " + observed,
+            Style = ResStyle("FieldHintText"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+
+        var actions = new WrapPanel();
+        var install = ActionButtonAsync(present || rollback ? T("Verify or repair NVIDIA dependencies") : T("Download & Install"),
+            () => ChangeNvidiaDependencies(null), "PrimaryButtonStyle");
+        var import = ActionButtonAsync(T("Install from official ZIP"), async () =>
+        {
+            var picker = new OpenFileDialog { Filter = "NVIDIA Streamline ZIP|*.zip", CheckFileExists = true };
+            if (picker.ShowDialog(this) == true) await ChangeNvidiaDependencies(picker.FileName);
+        }, "GhostButtonStyle");
+        install.IsEnabled = import.IsEnabled = canEdit && hardware != null;
+        actions.Children.Add(install);
+        actions.Children.Add(import);
+        if (rollback)
+        {
+            var restore = ActionButtonAsync(T("Restore previous NVIDIA setup"), () => ChangeNvidiaDependencies(null, restore: true), "GhostButtonStyle");
+            restore.IsEnabled = canEdit;
+            actions.Children.Add(restore);
+        }
+        actions.Children.Add(ActionButton(T("NVIDIA SDK license"), () => Process.Start(new ProcessStartInfo(NvidiaReconstruction.LicenseUrl)
+        {
+            UseShellExecute = true
+        }), "GhostButtonStyle"));
+        section.Children.Add(actions);
+        if (graphicsDependencyBusy)
+        {
+            section.Children.Add(new ProgressBar
+            {
+                IsIndeterminate = true,
+                Height = 5,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+        }
+        section.Children.Add(new TextBlock
+        {
+            Text = T("Streamline {0} · NVIDIA download · SDK terms apply. Vulkan and driver support are checked when the game starts.")
+                .Replace("{0}", NvidiaReconstruction.Version, StringComparison.Ordinal),
+            Style = ResStyle("FieldHintText"),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        if (!present || hardware == null) return;
+        var modes = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var dlaa = ActionButton(T("Use DLAA at fixed 1080p"), () =>
+        {
+            gfxWidth = "1920";
+            gfxHeight = "1080";
+            gfxQuality = "native";
+            gfxInternalResolution = "fixed_1080p";
+            gfxCustomRes = false;
+            gfxUpscaler = "dlss";
+            gfxDirty = true;
+            Build();
+        }, "GhostButtonStyle");
+        dlaa.IsEnabled = canEdit;
+        modes.Children.Add(dlaa);
+        (string Profile, string Label)[] presets =
+        [
+            ("quality", "DLSS Quality · Dynamic"),
+            ("balanced", "DLSS Balanced · Dynamic"),
+            ("performance", "DLSS Performance · Dynamic")
+        ];
+        foreach (var (profile, label) in presets)
+        {
+            var button = ActionButton(T(label), () =>
+            {
+                gfxQuality = profile;
+                gfxInternalResolution = "dynamic";
+                gfxUpscaler = "dlss";
+                gfxDirty = true;
+                Build();
+            }, "GhostButtonStyle");
+            button.IsEnabled = canEdit;
+            modes.Children.Add(button);
+        }
+        section.Children.Add(modes);
+        section.Children.Add(new TextBlock
+        {
+            Text = T("Apply changes before playing. The Dynamic profiles set the render scale. Streamline chooses a compatible mode for the measured scene."),
+            Style = ResStyle("FieldHintText"),
+            TextWrapping = TextWrapping.Wrap
+        });
+    }
+
+    private async Task ChangeNvidiaDependencies(string? archive, bool restore = false)
+    {
+        if (!Ready || !Editable) return;
+        string target = folder;
+        graphicsDependencyBusy = true;
+        Status(T("Checking NVIDIA graphics dependencies…"));
+        string? failure = null;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+            await Task.Run(async () =>
+            {
+                if (restore) NvidiaReconstruction.Restore(target, () => !AnyGame());
+                else await NvidiaReconstruction.InstallAsync(target, archive, () => !AnyGame(), timeout.Token);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException
+            or System.Net.Http.HttpRequestException or OperationCanceledException)
+        {
+            failure = ex.Message;
+        }
+        finally { graphicsDependencyBusy = false; }
+
+        if (failure != null)
+        {
+            log.AppendLine(failure);
+            Status(T("NVIDIA setup unchanged. ") + failure, error: true);
+        }
+        else Status(T(restore ? "Previous NVIDIA setup restored." : "NVIDIA graphics dependencies verified."));
+    }
+
     private void BuildGraphics()
     {
         if (!gfxDraftLoaded) LoadGraphicsDraft();
@@ -1047,7 +1180,10 @@ public partial class MainWindow
         // ---- FULL-WIDTH IMAGE RECONSTRUCTION CARDS (DLSS / FSR 3 / TAAU) ----
         var recon = CardSection(Page, "Image Reconstruction", "Select the temporal upscaling technology and internal render quality. Requires game restart.", Icons.Chip);
 
-        bool dlssOk = IsDlssAvailable();
+        var dlssDirectory = Installed() is { } installed
+            ? NvidiaReconstruction.Resolve(folder, installed.Exe, ReadCfg(NvidiaReconstruction.Setting))
+            : null;
+        bool dlssOk = NvidiaReconstruction.FilesPresent(dlssDirectory) && DetectedRtx.Value != null;
         bool fsrOk = IsFsr3Available();
 
         var techGrid = new Grid { Margin = new Thickness(0, 0, 0, 16) };
@@ -1056,10 +1192,10 @@ public partial class MainWindow
 
         (string Id, string Title, string Sub, string Badge, Brush BadgeCol, string Req)[] techs =
         [
-            ("dlss", "NVIDIA DLSS", "Streamline 2.14 AI temporal reconstruction (Native DLAA & Quality modes).",
-             dlssOk ? "SDK Staged · Ready" : "DLLs Not Staged (Fallback TAAU)",
+            ("dlss", "NVIDIA DLSS", T("NVIDIA reconstruction with DLAA and Super Resolution."),
+             dlssOk ? T("Dependencies present") : T("Check NVIDIA dependencies below"),
              dlssOk ? ResBrush("SuccessBrush") : ResBrush("WarningBrush"),
-             "Requires NVIDIA RTX GPU + Streamline DLLs"),
+             T("Requires an NVIDIA RTX GPU")),
             ("fsr3", "AMD FidelityFX FSR 3", "FidelityFX 3.1 temporal upscaling compatible with Vulkan 1.3 GPUs.",
              fsrOk ? "SDK Staged · Ready" : "DLLs Not Staged (Fallback TAAU)",
              fsrOk ? ResBrush("SuccessBrush") : ResBrush("WarningBrush"),
@@ -1169,6 +1305,7 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap
         });
         recon.Children.Add(internalRow);
+        AddNvidiaDependencies(Page, dlssDirectory, canEdit);
 
         // ---- COLLAPSIBLE ADVANCED GRAPHICS EXPANDER ----
         var advBody = new StackPanel();

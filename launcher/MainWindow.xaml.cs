@@ -80,8 +80,6 @@ public partial class MainWindow : Window
         new("nxrt.ini", "memory", "vamm_lazy_commit", "Lazy VAMM", "1", ["0", "1"]);
     private static readonly RuntimeSetting SdkMutexHleSetting =
         new("nxrt.ini", "ouroboros", "sdk_mutex_hle", "SDK Mutex HLE", "1", ["0", "1"]);
-    private static readonly RuntimeSetting DlssDllSetting =
-        new("nxrt.ini", "upscale", "dlss_dll", "DLSS DLL path", "");
     private static readonly RuntimeSetting FsrDllSetting =
         new("nxrt.ini", "upscale", "fsr_dll", "FSR DLL path", "");
 
@@ -524,7 +522,7 @@ public partial class MainWindow : Window
     private string T(string key) => language[key];
     private bool OwnGame => game is { HasExited: false };
     private static bool AnyGame() => Process.GetProcessesByName("xc3").Any(p => { using (p) return !p.HasExited; });
-    private bool Editable => operation == null && cancelUpdatePath == null && !startingAfterUpdate && !AnyGame();
+    private bool Editable => !graphicsDependencyBusy && operation == null && cancelUpdatePath == null && !startingAfterUpdate && !AnyGame();
 
     private bool Ready => !integrityFault && IsReady(folder, Installed());
 
@@ -942,6 +940,7 @@ public partial class MainWindow : Window
         start.Environment["XC3_WINDOWED"] = "1";
         start.Environment["PATH"] = m.Media + ";" + Environment.GetEnvironmentVariable("PATH");
         if (diagnostics) start.Environment["NXRT_DIAG_HITCH_LOG"] = "1";
+        NvidiaReconstruction.ApplyMissingDependencyFallback(start, directory, m.Exe, RuntimeConfig.Read(directory, Upscale));
         return Process.Start(start) ?? throw new IOException("Unable to launch XC3.");
     }
 
@@ -1075,11 +1074,7 @@ public partial class MainWindow : Window
                         || line.Contains("using Nintendo artwork"))
                         profile = "Nintendo";
                 }
-                if (line.Contains("nvn.dlss: network 2: first evaluation,"))
-                {
-                    var u = Regex.Match(line, @"first evaluation, ([^:]+):");
-                    if (u.Success) upscaler = u.Groups[1].Value.Trim();
-                }
+                upscaler = NvidiaReconstruction.ReadRenderedMode(line) ?? upscaler;
             }
         }
         catch (IOException) { }
@@ -1111,26 +1106,6 @@ public partial class MainWindow : Window
 
     private static string FormatGiB(ulong bytes) =>
         (bytes / 1073741824d).ToString("0.0", CultureInfo.CurrentCulture) + " GiB";
-
-    private bool IsDlssAvailable()
-    {
-        var configured = ReadCfg(DlssDllSetting);
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            if (File.Exists(configured)) return true;
-            if (Directory.Exists(configured) && File.Exists(Path.Combine(configured, "sl.interposer.dll"))) return true;
-        }
-        var m = Installed();
-        if (m != null)
-        {
-            var exeDir = Path.GetDirectoryName(m.Exe) ?? "";
-            if (File.Exists(Path.Combine(exeDir, "sl.interposer.dll"))
-                || File.Exists(Path.Combine(exeDir, "upscalers", "streamline", "sl.interposer.dll")))
-                return true;
-        }
-        return File.Exists(Path.Combine(folder, "sl.interposer.dll"))
-            || File.Exists(Path.Combine(folder, "upscalers", "streamline", "sl.interposer.dll"));
-    }
 
     private bool IsFsr3Available()
     {
