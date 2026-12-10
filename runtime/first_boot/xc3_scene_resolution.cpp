@@ -38,10 +38,16 @@ void apply_guest_policy(const nxrt::Module& main) {
     // contiguous DRS tables again. The lifted functions load these as guest data.
     constexpr uintptr_t table_offset = 0x14ed08c;
     auto* const table = reinterpret_cast<void*>(main.base() + table_offset);
+    // The DRS update at main+0xfccaa0 also switches to an emergency mode
+    // at the lowest level. Its private load threshold guards that transition.
+    constexpr uintptr_t threshold_offset = 0x1b03380;
+    constexpr float original_threshold = 94.0f;
+    constexpr float fixed_threshold = 1000000.0f;
+    auto* const threshold = reinterpret_cast<float*>(main.base() + threshold_offset);
     constexpr auto fixed = fixed_dynamic_scales();
     constexpr auto bytes = sizeof(fixed);
-    if (std::memcmp(table, original_dynamic_scales.data(), bytes) != 0) {
-        NXLOG_W("xc3.scene", "guest DRS table signature mismatch; dynamic resolution active");
+    if (std::memcmp(table, original_dynamic_scales.data(), bytes) != 0 || *threshold != original_threshold) {
+        NXLOG_W("xc3.scene", "guest DRS data signature mismatch; dynamic resolution active");
         return;
     }
 
@@ -59,8 +65,9 @@ void apply_guest_policy(const nxrt::Module& main) {
         NXLOG_W("xc3.scene", "guest DRS table protection restore failed (%lu); restored original values", error);
         return;
     }
+    *threshold = fixed_threshold;
     fixed_active = true;
-    NXLOG_I("xc3.scene", "fixed 1080p selected: pinned both guest 3D DRS scale tables to their full-resolution entries");
+    NXLOG_I("xc3.scene", "fixed 1080p selected: pinned both guest 3D DRS scale tables and raised the guest DRS-only load threshold");
 }
 
 void record(Extent guest_scene, Extent guest_output, Extent input, Extent output, const char* mode) {
