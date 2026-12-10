@@ -155,7 +155,11 @@ struct MultiPoolSnap {
         return active;
     }
     void maybe_log(const char* kind) {
-        static auto last = std::chrono::steady_clock::now();
+        static thread_local uint32_t log_gate = 0;
+        if ((++log_gate & 0xFFFu) != 0) return;
+        static auto last_tpool = std::chrono::steady_clock::now();
+        static auto last_spool = std::chrono::steady_clock::now();
+        auto& last = (kind && kind[0] == 't') ? last_tpool : last_spool;
         const auto now = std::chrono::steady_clock::now();
         if (now - last < std::chrono::seconds(20)) return;
         last = now;
@@ -203,10 +207,11 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
       if(NOT r3_gfx_rc EQUAL 0)
         message(FATAL_ERROR "patch_r3_graphics_recovery.py failed with rc=${r3_gfx_rc}")
       endif()
-      target_sources(xc3 PRIVATE "${r3_replay}" "${r3_api_prog}")
+      set(xc3_replay_tu "${r3_replay}")
+      target_sources(xc3 PRIVATE "${r3_api_prog}")
       target_compile_definitions(xc3 PRIVATE OUROBOROS_R3_GFX_RECOVERY=1)
     else()
-      target_sources(xc3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/nvn_replay_multipool.cpp")
+      set(xc3_replay_tu "${CMAKE_CURRENT_BINARY_DIR}/nvn_replay_multipool.cpp")
     endif()
     target_include_directories(xc3 PRIVATE "${vendor}/runtime/src/gfx" "${vendor}/runtime/src/gfx/nvn"
       "${vendor}/runtime/src/gfx/nvn/third_party" "${dependencies}/zstd/lib" "${dependencies}/imgui" "${dependencies}/sdl3/include")
@@ -341,8 +346,10 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     if(NOT r3_nvn_rc EQUAL 0)
       message(FATAL_ERROR "patch_r3_nvn.py failed with rc=${r3_nvn_rc}")
     endif()
-    target_sources(xc3 PRIVATE "${r3_ww_cpp}")
+    set(xc3_ww_tu "${r3_ww_cpp}")
     target_compile_definitions(xc3 PRIVATE OUROBOROS_R3_NVN=1)
+  else()
+    set(xc3_ww_tu "${vendor}/runtime/src/mem/write_watch.cpp")
   endif()
   option(OUROBOROS_R5_STABILITY "Enable R5 lazy VAMM commit (R5-LAZY-VAMM) and R_AARCH64_TLSDESC reloc 1031 fix (R5-RELOC-1031)" OFF)
   if(OUROBOROS_R5_STABILITY)
@@ -357,14 +364,15 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     if(NOT r5_rc EQUAL 0)
       message(FATAL_ERROR "patch_r5_stability.py failed with rc=${r5_rc}")
     endif()
+    set(xc3_pool_tu "${r5_out}/nvn_gpu_pool_r5.cpp")
     target_sources(xc3 PRIVATE
       "${r5_out}/svc_memory_r5.cpp"
       "${r5_out}/memory_r5.cpp"
-      "${r5_out}/nvn_gpu_pool_r5.cpp"
       "${r5_out}/module_r5.cpp"
       "${r5_out}/fs_r5.cpp"
     )
     target_include_directories(xc3 PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
       "${vendor}/runtime/src/loader"
       "${vendor}/runtime/src/kernel"
       "${vendor}/runtime/src/mem"
@@ -372,7 +380,42 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
       "${vendor}/runtime/src/fs"
     )
     target_compile_definitions(xc3 PRIVATE OUROBOROS_R5_STABILITY=1)
+  else()
+    set(xc3_pool_tu "${vendor}/runtime/src/gfx/nvn/nvn_gpu_pool.cpp")
   endif()
+  option(OUROBOROS_P1_PERFORMANCE "Enable P1 performance optimizations and host x86-64-v3 codegen" ON)
+  if(OUROBOROS_P1_PERFORMANCE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(p1_patch "${workspace}/tools/patch_p1_performance.py")
+    set(p1_out "${CMAKE_CURRENT_BINARY_DIR}/p1_perf")
+    set(p1_replay_tu "${p1_out}/nvn_replay_p1.cpp")
+    set(p1_pool_tu "${p1_out}/nvn_gpu_pool_p1.cpp")
+    set(p1_ww_tu "${p1_out}/write_watch_p1.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${p1_patch}")
+    execute_process(
+      COMMAND "${Python3_EXECUTABLE}" -B "${p1_patch}"
+              --replay-in "${xc3_replay_tu}" --replay-out "${p1_replay_tu}"
+              --pool-in "${xc3_pool_tu}" --pool-out "${p1_pool_tu}"
+              --ww-in "${xc3_ww_tu}" --ww-out "${p1_ww_tu}"
+      RESULT_VARIABLE p1_rc
+    )
+    if(NOT p1_rc EQUAL 0)
+      message(FATAL_ERROR "patch_p1_performance.py failed with rc=${p1_rc}")
+    endif()
+    set(xc3_replay_tu "${p1_replay_tu}")
+    set(xc3_pool_tu "${p1_pool_tu}")
+    set(xc3_ww_tu "${p1_ww_tu}")
+    target_sources(xc3 PRIVATE
+      "${vendor}/runtime/src/gfx/nvn/api_cmd_state.cpp"
+      "${vendor}/runtime/src/gfx/nvn/api_cmdbuf.cpp"
+      "${vendor}/runtime/src/gfx/nvn/nvn_objects.cpp"
+    )
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      target_compile_options(xc3 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/clang:-march=x86-64-v3>)
+    endif()
+    target_compile_definitions(xc3 PRIVATE OUROBOROS_P1_PERFORMANCE=1)
+  endif()
+  target_sources(xc3 PRIVATE "${xc3_replay_tu}" "${xc3_ww_tu}" "${xc3_pool_tu}")
   if(OUROBOROS_R6_PROMPTS)
     if(NOT OUROBOROS_R5_STABILITY OR NOT OUROBOROS_PLAY_UI)
       message(FATAL_ERROR "R6 prompts require the R5 stability and play UI targets")
