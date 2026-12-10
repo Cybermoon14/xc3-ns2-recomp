@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Path = System.IO.Path;
 
@@ -1597,13 +1598,513 @@ public partial class MainWindow
         gameCard.Children.Add(new TextBlock { Text = T("Choose the voice language in the game’s own settings."), Style = ResStyle("FieldHintText") });
     }
 
-    // ==================== 08. MODS (VISUAL LIBRARY) ====================
+    // ==================== 08. MODS (GAME MODS & CONTROLLER PROMPTS) ====================
+    private sealed record ModCatalogModel(int Schema, List<ModEntryModel>? Mods);
+    private sealed record ModEntryModel(
+        string Id,
+        string Name,
+        bool Enabled,
+        string Category,
+        string Layout,
+        string? Source_Name,
+        string? Source_Type,
+        int File_Count,
+        long Total_Bytes,
+        List<string>? Target_Archives,
+        string? Preview_File,
+        ModConversionModel? Conversion,
+        List<string>? Warnings,
+        List<ModFileModel>? Files);
+    private sealed record ModConversionModel(
+        string? Status,
+        bool Needs_Shader_Translation,
+        int Total_Unique_Custom_Shaders,
+        int Translated_Count,
+        int Failed_Count);
+    private sealed record ModFileModel(string Path, long Size, List<string>? Archives, string? Drsm_Rev, string? Shader_Format);
+
+    private ModCatalogModel LoadGameModCatalog()
+    {
+        try
+        {
+            var cpath = Path.Combine(folder, "mods", "game", "catalog.json");
+            if (!File.Exists(cpath)) return new(1, []);
+            var raw = File.ReadAllText(cpath);
+            return System.Text.Json.JsonSerializer.Deserialize<ModCatalogModel>(raw, Json) ?? new(1, []);
+        }
+        catch
+        {
+            return new(1, []);
+        }
+    }
+
+    private (int Total, int Enabled, int Conflicts, int CustomShaders) GetGameModStats()
+    {
+        var cat = LoadGameModCatalog();
+        var mods = cat.Mods ?? [];
+        var owners = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int shaderCount = 0;
+        var mergedTsv = Path.Combine(folder, "mods", "game", "shaders", "spirv", "results.tsv");
+        if (File.Exists(mergedTsv))
+        {
+            try { shaderCount = Math.Max(0, File.ReadLines(mergedTsv).Count(l => !string.IsNullOrWhiteSpace(l)) - 1); }
+            catch { shaderCount = 0; }
+        }
+        var seenEnabled = 0;
+        foreach (var m in mods)
+        {
+            if (!m.Enabled) continue;
+            seenEnabled++;
+            if (!File.Exists(mergedTsv)) shaderCount += m.Conversion?.Translated_Count ?? 0;
+            foreach (var f in m.Files ?? [])
+                owners[f.Path] = owners.GetValueOrDefault(f.Path) + 1;
+        }
+        int conflicts = owners.Values.Count(c => c > 1);
+        return (mods.Count, seenEnabled, conflicts, shaderCount);
+    }
+
+    private static BitmapImage? TryLoadModPreview(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 360;
+            bmp.UriSource = new Uri(path, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    private async Task ImportGameModsFromPaths(IEnumerable<string> pathsList)
+    {
+        foreach (var item in pathsList)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            if (!Directory.Exists(item) && !File.Exists(item)) continue;
+            if (await Run("mod-import", folder, item) is { } res &&
+                res.TryGetProperty("mod", out var modObj) &&
+                modObj.TryGetProperty("id", out var idEl))
+            {
+                selectedModId = idEl.GetString();
+                modsTab = "game";
+            }
+        }
+    }
+
     private void BuildMods()
     {
-        AddPageHeader("Mods", "Local controller button-prompt library using the native read-only ARH/ARD resource overlay.", "VISUAL MOD LIBRARY");
+        AddPageHeader("Mods", T("Manage universal RomFS game mods (character models, outfits, textures, UI) separately from controller button-prompt artwork."), "UNIVERSAL MOD LIBRARY");
         bool canEdit = Ready && Editable;
         var encoder = Installed()?.Encoder ?? paths.Encoder;
         bool hasEncoder = File.Exists(encoder);
+
+        // Top Sub-Navigation Tabs: Game Mods (Default) vs Controller Prompts
+        var tabBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+        var (totalMods, enabledMods, conflictCount, customShaders) = GetGameModStats();
+        var gameTabBtn = ActionButton(
+            $"{T("Game Mods")} ({totalMods})",
+            () => { modsTab = "game"; Build(); },
+            modsTab == "game" ? "PrimaryButtonStyle" : null,
+            Icons.NavGeometry("Mods"));
+        var promptTabBtn = ActionButton(
+            T("Controller Prompts"),
+            () => { modsTab = "prompts"; Build(); },
+            modsTab == "prompts" ? "PrimaryButtonStyle" : null,
+            Icons.NavGeometry("Controls"));
+        tabBar.Children.Add(gameTabBtn);
+        tabBar.Children.Add(promptTabBtn);
+        Page.Children.Add(tabBar);
+
+        if (modsTab == "prompts")
+        {
+            BuildControllerPromptsTab(canEdit, hasEncoder, encoder);
+            AddActivityExpander(Page, expandIfActive: false);
+            return;
+        }
+
+        BuildGameModsTab(canEdit, totalMods, enabledMods, conflictCount, customShaders);
+        AddActivityExpander(Page, expandIfActive: false);
+    }
+
+    private void BuildGameModsTab(bool canEdit, int totalMods, int enabledMods, int conflictCount, int customShaders)
+    {
+        var gameModsDir = Path.Combine(folder, "mods", "game", "packages");
+
+        // Import & Drag-and-Drop Hero Card
+        var dropPanel = new StackPanel();
+        var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var statWrap = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        void AddStatPill(string label, Brush fg)
+        {
+            var p = Pill(label, fg, HexBrush("#111622"));
+            p.Margin = new Thickness(6, 0, 0, 4);
+            statWrap.Children.Add(p);
+        }
+        AddStatPill($"{T("Installed")}: {totalMods}", ResBrush("OuroborosBlueBrush"));
+        AddStatPill($"{T("Enabled")}: {enabledMods}", enabledMods > 0 ? ResBrush("SuccessBrush") : ResBrush("TextSecondaryBrush"));
+        AddStatPill($"{T("Conflicts")}: {conflictCount}", conflictCount > 0 ? ResBrush("WarningBrush") : ResBrush("TextSecondaryBrush"));
+        if (customShaders > 0) AddStatPill($"{T("Translated Shaders")}: {customShaders}", ResBrush("WarmAccentBrush"));
+        DockPanel.SetDock(statWrap, Dock.Right);
+        topRow.Children.Add(statWrap);
+        topRow.Children.Add(new StackPanel
+        {
+            Margin = new Thickness(0, 0, 14, 0),
+            Children =
+            {
+                new TextBlock { Text = T("Universal RomFS Game Mods (Switch 2 & Compatible Switch 1 Assets)"), FontSize = 14.5, FontWeight = FontWeights.SemiBold },
+                new TextBlock
+                {
+                    Text = T("Drag and drop a .zip, .7z archive, or extracted romfs folder here. Automatically validates paths, resolves DLC archives (bf3 + dlc01..dlc04), and offline-translates compatible Switch 1 NVN1 shaders."),
+                    Style = ResStyle("FieldHintText"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 3, 0, 0)
+                }
+            }
+        });
+        dropPanel.Children.Add(topRow);
+
+        var actions = new WrapPanel();
+        var importArchiveBtn = ActionButton(T("Import Mod (.zip / .7z)"), async () =>
+        {
+            var picker = new OpenFileDialog { Filter = T("Game mod archives (*.zip;*.7z)") + "|*.zip;*.7z|" + T("All files (*.*)") + "|*.*", Multiselect = true };
+            if (picker.ShowDialog() == true)
+            {
+                await ImportGameModsFromPaths(picker.FileNames);
+                Build();
+            }
+        }, "PrimaryButtonStyle", Icons.Archive);
+        importArchiveBtn.IsEnabled = canEdit;
+        actions.Children.Add(importArchiveBtn);
+
+        var importFolderBtn = ActionButton(T("Import Mod Folder"), async () =>
+        {
+            var picked = SelectDirectory(T("Select extracted mod folder"));
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                await ImportGameModsFromPaths([picked]);
+                Build();
+            }
+        }, null, Icons.Folder);
+        importFolderBtn.IsEnabled = canEdit;
+        actions.Children.Add(importFolderBtn);
+
+        var repairBtn = ActionButton(T("Verify & Repair Mods"), async () =>
+        {
+            await Run("mod-repair", folder);
+            Build();
+        }, null, Icons.Refresh);
+        repairBtn.IsEnabled = canEdit && totalMods > 0;
+        actions.Children.Add(repairBtn);
+
+        var openFolderBtn = ActionButton(T("Open Mods Folder"), () =>
+        {
+            Directory.CreateDirectory(gameModsDir);
+            OpenFolder(gameModsDir);
+        }, null, Icons.External);
+        openFolderBtn.IsEnabled = Ready;
+        actions.Children.Add(openFolderBtn);
+
+        dropPanel.Children.Add(actions);
+        dropPanel.Children.Add(new TextBlock
+        {
+            Text = T("Safety scope: ExeFS binary patches (.nso/.ips/.pchtxt) are blocked to protect executable integrity. Memory cheats are kept strictly separate from RomFS mods and are not included in v0.2.0."),
+            Style = ResStyle("FieldHintText"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0)
+        });
+
+        var dropCard = MakeCard(dropPanel, elevated: true, borderOverride: canEdit ? ResBrush("BorderStrongBrush") : null);
+        dropCard.AllowDrop = canEdit;
+        dropCard.DragOver += (_, e) =>
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        };
+        dropCard.Drop += async (_, e) =>
+        {
+            if (!canEdit || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped && dropped.Length > 0)
+            {
+                await ImportGameModsFromPaths(dropped);
+                Build();
+            }
+        };
+        Page.Children.Add(dropCard);
+
+        // Search + Category Filter Card
+        var filterStack = new StackPanel();
+        var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var searchBox = new TextBox
+        {
+            Text = modSearchQuery,
+            ToolTip = T("Search mods by name, file path, or archive target"),
+            Margin = new Thickness(0, 0, 12, 0)
+        };
+        searchBox.TextChanged += (_, _) =>
+        {
+            modSearchQuery = searchBox.Text;
+            // Rebuild list smoothly via dispatcher once typing settles or apply immediate filter? Apply immediate button/enter or live rebuild preserving focus cleanly via manual trigger:
+        };
+        searchBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) Build(); };
+        Grid.SetColumn(searchBox, 0);
+        filterRow.Children.Add(searchBox);
+
+        var searchBtn = ActionButton(T("Filter"), () => { modSearchQuery = searchBox.Text; Build(); });
+        searchBtn.Margin = new Thickness(0);
+        Grid.SetColumn(searchBtn, 1);
+        filterRow.Children.Add(searchBtn);
+        filterStack.Children.Add(filterRow);
+
+        var catRow = new WrapPanel();
+        foreach (var cat in new[] { "All", "Character", "UI", "Visuals", "Gameplay", "Audio", "General" })
+        {
+            var c = cat;
+            var btn = ActionButton(T(c), () => { modCategoryFilter = c; Build(); }, modCategoryFilter == c ? "PrimaryButtonStyle" : null);
+            btn.Padding = new Thickness(12, 5, 12, 5);
+            btn.MinHeight = 30;
+            btn.Margin = new Thickness(0, 0, 8, 4);
+            catRow.Children.Add(btn);
+        }
+        filterStack.Children.Add(catRow);
+        Page.Children.Add(MakeCard(filterStack));
+
+        // Load catalog & compute conflict lookup
+        var catalog = LoadGameModCatalog();
+        var mods = catalog.Mods ?? [];
+        var enabledOwners = new Dictionary<string, List<(int Prio, ModEntryModel Mod)>>(StringComparer.OrdinalIgnoreCase);
+        for (int idx = 0; idx < mods.Count; idx++)
+        {
+            var m = mods[idx];
+            if (!m.Enabled) continue;
+            foreach (var f in m.Files ?? [])
+            {
+                if (!enabledOwners.TryGetValue(f.Path, out var lst))
+                {
+                    lst = [];
+                    enabledOwners[f.Path] = lst;
+                }
+                lst.Add((idx + 1, m));
+            }
+        }
+
+        var query = modSearchQuery.Trim();
+        var visible = mods.Select((m, idx) => (Mod: m, Priority: idx + 1)).Where(item =>
+        {
+            if (modCategoryFilter != "All" && !string.Equals(item.Mod.Category, modCategoryFilter, StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (string.IsNullOrEmpty(query)) return true;
+            return item.Mod.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.Mod.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (item.Mod.Target_Archives?.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)) ?? false)
+                || (item.Mod.Files?.Any(f => f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) ?? false);
+        }).ToList();
+
+        if (mods.Count == 0)
+        {
+            var empty = new StackPanel();
+            empty.Children.Add(new TextBlock { Text = T("No game mods installed yet."), FontSize = 14.5, FontWeight = FontWeights.SemiBold });
+            empty.Children.Add(new TextBlock
+            {
+                Text = T("Use Import Mod (.zip / .7z), Import Mod Folder, or drag and drop a Xenoblade Chronicles 3 RomFS mod above. Priority #1 wins if two enabled mods edit the same resource."),
+                Style = ResStyle("FieldHintText"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            Page.Children.Add(MakeCard(empty));
+            return;
+        }
+
+        if (selectedModId == null || mods.All(m => m.Id != selectedModId))
+            selectedModId = visible.Count > 0 ? visible[0].Mod.Id : mods[0].Id;
+
+        ModEntryModel? inspected = null;
+        int inspectedPrio = 0;
+
+        foreach (var (m, prio) in visible)
+        {
+            if (m.Id == selectedModId) { inspected = m; inspectedPrio = prio; }
+            int winsCount = 0, lostCount = 0;
+            if (m.Enabled)
+            {
+                foreach (var f in m.Files ?? [])
+                {
+                    if (enabledOwners.TryGetValue(f.Path, out var owners) && owners.Count > 1)
+                    {
+                        if (owners[0].Mod.Id == m.Id) winsCount++;
+                        else lostCount++;
+                    }
+                }
+            }
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Left: Thumbnail or clean emblem
+            var previewPath = string.IsNullOrWhiteSpace(m.Preview_File) ? null : Path.Combine(gameModsDir, m.Id, m.Preview_File);
+            var thumbImg = TryLoadModPreview(previewPath);
+            Border thumbBox = new()
+            {
+                Width = 76, Height = 76, CornerRadius = new CornerRadius(8),
+                Background = HexBrush("#111622"), BorderBrush = ResBrush("BorderSubtleBrush"), BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = thumbImg != null
+                    ? new System.Windows.Controls.Image { Source = thumbImg, Stretch = Stretch.UniformToFill }
+                    : Icons.Vector(Icons.NavGeometry("Mods"), 24, ResBrush("OuroborosBlueBrush"))
+            };
+            Grid.SetColumn(thumbBox, 0);
+            rowGrid.Children.Add(thumbBox);
+
+            // Middle: Title + Meta + Badges + Warnings
+            var mid = new StackPanel { Margin = new Thickness(8, 0, 14, 0) };
+            var headRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var prioPill = Pill($"#{prio}", m.Enabled ? ResBrush("CrimsonHoverBrush") : ResBrush("TextMutedBrush"), HexBrush("#121726"));
+            prioPill.Margin = new Thickness(0, 0, 8, 2);
+            headRow.Children.Add(prioPill);
+            headRow.Children.Add(new TextBlock { Text = m.Name, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            mid.Children.Add(headRow);
+
+            double sizeMib = m.Total_Bytes / (1024.0 * 1024.0);
+            var archivesTxt = m.Target_Archives is { Count: > 0 } ? string.Join(", ", m.Target_Archives) : "loose";
+            mid.Children.Add(new TextBlock
+            {
+                Text = $"{T(m.Category)} · {m.File_Count} file(s) · {sizeMib:0.0} MiB · Archives: {archivesTxt}",
+                Style = ResStyle("FieldHintText"),
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            var badgeRow = new WrapPanel();
+            void AddTag(string text, Brush fg)
+            {
+                var p = Pill(text, fg, HexBrush("#111622"));
+                p.Margin = new Thickness(0, 0, 6, 4);
+                badgeRow.Children.Add(p);
+            }
+            AddTag(m.Enabled ? T("Enabled") : T("Disabled"), m.Enabled ? ResBrush("SuccessBrush") : ResBrush("TextMutedBrush"));
+            if (m.Conversion is { Needs_Shader_Translation: true } conv)
+            {
+                bool ok = conv.Failed_Count == 0 && conv.Translated_Count > 0;
+                AddTag($"Switch 1 SPIR-V: {conv.Translated_Count}/{conv.Total_Unique_Custom_Shaders}", ok ? ResBrush("OuroborosBlueBrush") : ResBrush("WarningBrush"));
+            }
+            if (winsCount > 0) AddTag($"{T("Wins")} {winsCount} {T("overlap(s)")}", ResBrush("SuccessBrush"));
+            if (lostCount > 0) AddTag($"{T("Overridden on")} {lostCount} {T("file(s)")}", ResBrush("WarningBrush"));
+            if (m.Warnings is { Count: > 0 }) AddTag(m.Warnings[0], ResBrush("WarningBrush"));
+            mid.Children.Add(badgeRow);
+            Grid.SetColumn(mid, 1);
+            rowGrid.Children.Add(mid);
+
+            // Right: Controls (Toggle, Priority Up/Down, Details, Remove)
+            var ctrlPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            var btnRow1 = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var modId = m.Id;
+            var modName = m.Name;
+            bool nextEnabled = !m.Enabled;
+
+            var togBtn = ActionButton(m.Enabled ? T("Disable") : T("Enable"), async () =>
+            {
+                await Run("mod-toggle", folder, modId, nextEnabled ? "true" : "false");
+                Build();
+            }, m.Enabled ? null : "PrimaryButtonStyle");
+            togBtn.IsEnabled = canEdit;
+            togBtn.Padding = new Thickness(12, 6, 12, 6);
+            togBtn.MinHeight = 31;
+            btnRow1.Children.Add(togBtn);
+
+            var upBtn = ActionButton("▲", async () =>
+            {
+                await Run("mod-reorder", folder, modId, "up");
+                Build();
+            });
+            upBtn.ToolTip = T("Move priority up (wins conflicts)");
+            upBtn.IsEnabled = canEdit && prio > 1;
+            upBtn.Padding = new Thickness(10, 6, 10, 6);
+            upBtn.MinHeight = 31;
+            btnRow1.Children.Add(upBtn);
+
+            var dnBtn = ActionButton("▼", async () =>
+            {
+                await Run("mod-reorder", folder, modId, "down");
+                Build();
+            });
+            dnBtn.ToolTip = T("Move priority down");
+            dnBtn.IsEnabled = canEdit && prio < mods.Count;
+            dnBtn.Padding = new Thickness(10, 6, 10, 6);
+            dnBtn.MinHeight = 31;
+            btnRow1.Children.Add(dnBtn);
+
+            var detBtn = ActionButton(T("Details"), () => { selectedModId = modId; Build(); },
+                m.Id == selectedModId ? "PrimaryButtonStyle" : null);
+            detBtn.Padding = new Thickness(12, 6, 12, 6);
+            detBtn.MinHeight = 31;
+            btnRow1.Children.Add(detBtn);
+
+            var remBtn = ActionButton(T("Remove"), async () =>
+            {
+                if (MessageBox.Show($"{T("Remove game mod")} \"{modName}\"?", Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+                await Run("mod-remove", folder, modId);
+                Build();
+            });
+            remBtn.IsEnabled = canEdit;
+            remBtn.Padding = new Thickness(12, 6, 12, 6);
+            remBtn.MinHeight = 31;
+            remBtn.Margin = new Thickness(0, 0, 0, 6);
+            btnRow1.Children.Add(remBtn);
+
+            ctrlPanel.Children.Add(btnRow1);
+            Grid.SetColumn(ctrlPanel, 2);
+            rowGrid.Children.Add(ctrlPanel);
+
+            Page.Children.Add(MakeCard(rowGrid,
+                borderOverride: m.Id == selectedModId ? ResBrush("CrimsonPrimaryBrush") : null));
+        }
+
+        // Selected Mod Inspector & Conflict Resolution Summary Card
+        if (inspected != null)
+        {
+            var det = CardSection(Page, $"{T("Mod Details & Conflicts")} · #{inspectedPrio} {inspected.Name}",
+                $"ID: {inspected.Id} · Layout: {inspected.Layout} · Source: {inspected.Source_Name ?? inspected.Source_Type}", Icons.Chip);
+            foreach (var f in (inspected.Files ?? []).Take(24))
+            {
+                string ownerNote = "";
+                if (inspected.Enabled && enabledOwners.TryGetValue(f.Path, out var owners) && owners.Count > 1)
+                {
+                    ownerNote = owners[0].Mod.Id == inspected.Id
+                        ? $"  [Wins over {string.Join(", ", owners.Skip(1).Select(o => o.Mod.Name))}]"
+                        : $"  [Overridden by #{owners[0].Prio} {owners[0].Mod.Name}]";
+                }
+                var archStr = f.Archives is { Count: > 0 } ? string.Join(",", f.Archives) : "loose";
+                var extra = f.Shader_Format is { Length: > 0 } sf && sf != "none" ? $" · {f.Drsm_Rev} ({sf})" : "";
+                det.Children.Add(new TextBlock
+                {
+                    Text = $"{f.Path}  ({f.Size:N0} B · {archStr}{extra}){ownerNote}",
+                    Style = ResStyle("MonoCaptionText"),
+                    Foreground = ownerNote.Contains("Overridden") ? ResBrush("WarningBrush") : ResBrush("TextSecondaryBrush"),
+                    Margin = new Thickness(0, 0, 0, 3)
+                });
+            }
+            if ((inspected.Files?.Count ?? 0) > 24)
+            {
+                det.Children.Add(new TextBlock
+                {
+                    Text = $"… +{(inspected.Files?.Count ?? 0) - 24} more resource files",
+                    Style = ResStyle("FieldHintText")
+                });
+            }
+        }
+    }
+
+    private void BuildControllerPromptsTab(bool canEdit, bool hasEncoder, string encoder)
+    {
         string selectedPrompt = ReadCfg(Prompt);
 
         // Concise Professional Notice Card
@@ -1629,14 +2130,13 @@ public partial class MainWindow
                 new TextBlock { Text = "Local-Only Conversion · Zero Redistribution", FontSize = 14, FontWeight = FontWeights.SemiBold },
                 new TextBlock
                 {
-                    Text = "Community button prompt packs are imported and converted locally on your PC. Coverage currently spans 32 of 50 audited profile/archive occurrences; some tutorial screens still display original Nintendo diagrams. Changes apply on next game launch.",
+                    Text = "Community button prompt packs are imported and converted locally on your PC into mods/controller-prompts, isolated from general Game Mods. Coverage spans 32 of 50 audited profile/archive occurrences; changes apply on next game launch.",
                     Style = ResStyle("FieldHintText"), Margin = new Thickness(0, 3, 0, 0)
                 }
             }
         });
         Page.Children.Add(MakeCard(notice, elevated: true));
 
-        // 3 Individual Visual Mod Cards (PS4, PS5, Xbox)
         var libGrid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         if (compactLayout)
         {
@@ -1708,7 +2208,6 @@ public partial class MainWindow
             libGrid.Children.Add(outer);
         }
         Page.Children.Add(libGrid);
-        AddActivityExpander(Page, expandIfActive: false);
     }
 
     // ==================== 09. SAVES ====================
@@ -1865,9 +2364,11 @@ public partial class MainWindow
             ("Disk Headroom", freeDisk),
             ("Exe SHA-256", marker != null ? marker.Exe_Sha256[..Math.Min(24, marker.Exe_Sha256.Length)] + "..." : "—"));
 
+        var (diagTotalMods, diagEnabledMods, diagConflicts, _) = GetGameModStats();
         var ctrlCard = MakeKeyValCard("Controller & Logs", Icons.NavGeometry("Controls"),
             ("Detected Gamepad", tel.Controller ?? "None logged"),
             ("Mounted Prompts", tel.Profile ?? "—"),
+            ("Game Mods", diagTotalMods > 0 ? $"{diagEnabledMods} enabled / {diagTotalMods} total ({diagConflicts} overlap(s))" : "None installed"),
             ("Boot Log", File.Exists(Path.Combine(folder, "boot.log")) ? "Available (boot.log)" : "Not generated yet"),
             ("Redaction", "User paths, keys, saves & dumps redacted automatically"));
 

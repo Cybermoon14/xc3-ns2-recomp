@@ -267,8 +267,26 @@ def import_art(root,archive,encoder):
     from wilay_prompts import BC7Encoder
     info=json.loads((root/MARKER).read_text(encoding="utf-8"))
     require(info["version"]==VERSION and info["program"]==TITLE,"Unknown installation marker.")
-    profile,= [key for key,(name,identity) in SUPPORTED.items()
+    matches = [key for key,(name,identity) in SUPPORTED.items()
                if archive.name.lower()==name.lower() and digest(archive)==identity]
+    if len(matches) != 1:
+        from mod_formats import scan_source_entries, resolve_romfs_mapping, ModValidationError
+        is_game_mod = False
+        try:
+            romfs_map, _, _ = resolve_romfs_mapping(scan_source_entries(archive))
+            is_game_mod = bool(romfs_map)
+        except (ModValidationError, OSError, ValueError):
+            pass
+        if is_game_mod:
+            raise ValueError(
+                "This archive contains game RomFS files, not controller button prompts. "
+                "Open Mods -> Game Mods and use Import Mod instead."
+            )
+        raise ValueError(
+            "Unsupported controller artwork archive. Select one of the supported PS4, PS5, or Xbox button prompt archives, "
+            "or use Mods -> Game Mods to install general game mods."
+        )
+    profile = matches[0]
     content,exefs=Path(info["content"]),Path(info["exefs"])
     require((content/"control.nacp").is_file() and digest(exefs/"main")==MODULES["main"],"Unsupported installation input.")
     with tempfile.TemporaryDirectory(dir=root,prefix=".artwork-") as work:
@@ -366,6 +384,11 @@ def export_diagnostics(root,path):
         with source.open("rb") as stream:
             stream.seek(max(0,source.stat().st_size-(512<<10)))
             content+=redact(stream.read().decode("utf-8",errors="replace"))
+    try:
+        import mod_manager
+        content += redact(mod_manager.redacted_mod_diagnostics(root))
+    except Exception:
+        pass
     with path.open("x",encoding="utf-8") as stream:
         stream.write(content)
     return {"exported":True}
@@ -391,6 +414,8 @@ def verify_toolchain(descriptor):
 
 
 def main():
+    import mod_manager
+
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--cancel",type=Path)
     cmd=cli.add_subparsers(dest="action",required=True)
@@ -406,10 +431,17 @@ def main():
         "repair":("installation","release"),
         "diagnostics":("installation","output"),
         "install-diagnostics":("installation","release","stage"),
+        "mod-inspect":("installation","source"),
+        "mod-import":("installation","source"),
+        "mod-list":("installation",),
+        "mod-toggle":("installation","mod_id","enabled"),
+        "mod-reorder":("installation","mod_id","target"),
+        "mod-remove":("installation","mod_id"),
+        "mod-repair":("installation",),
     }.items():
         sub=cmd.add_parser(key)
         for arg in args:
-            sub.add_argument(arg,type=str if arg in ('profile','operation','stage') else Path)
+            sub.add_argument(arg,type=str if arg in ('profile','operation','stage','mod_id','enabled','target') else Path)
         if key=="build-install":
             sub.add_argument("--stop-after-link", action="store_true", help="Save the audited native build without publishing an installation.")
     ns=cli.parse_args()
@@ -419,11 +451,20 @@ def main():
              "saves":lambda root,op,selection:manage_saves(managed(root,MARKER),op,selection),
              "remove-artwork":lambda root,profile:remove_artwork(managed(root,MARKER),profile),
              "verify":check_installation,"repair":lambda root,release:check_installation(root,release,repair=True),
-             "diagnostics":export_diagnostics, "install-diagnostics":installation_diagnostics}[ns.action]
+             "diagnostics":export_diagnostics, "install-diagnostics":installation_diagnostics,
+             "mod-inspect":lambda root,source:mod_manager.inspect_mod_source(managed(root,MARKER),source),
+             "mod-import":lambda root,source:mod_manager.import_mod(managed(root,MARKER),source),
+             "mod-list":lambda root:mod_manager.list_mods(managed(root,MARKER)),
+             "mod-toggle":lambda root,mod_id,enabled:mod_manager.toggle_mod(managed(root,MARKER),mod_id,enabled.lower() in ("1","true","yes","on")),
+             "mod-reorder":lambda root,mod_id,target:mod_manager.reorder_mod(managed(root,MARKER),mod_id,target),
+             "mod-remove":lambda root,mod_id:mod_manager.remove_mod(managed(root,MARKER),mod_id),
+             "mod-repair":lambda root:mod_manager.repair_mods(managed(root,MARKER)),
+             }[ns.action]
         global cancellation
         cancellation=ns.cancel
         check_cancel()
-        if ns.action in ("prepare","install","build-install","artwork","remove-artwork","saves","repair"):
+        if ns.action in ("prepare","install","build-install","artwork","remove-artwork","saves","repair",
+                         "mod-import","mod-toggle","mod-reorder","mod-remove","mod-repair"):
             check_idle()
         emit(run(*values.values()))
     except (ValueError,OSError,RuntimeError,KeyError) as exc:

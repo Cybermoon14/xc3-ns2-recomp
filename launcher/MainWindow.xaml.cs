@@ -121,6 +121,12 @@ public partial class MainWindow : Window
     // Cached reference to Resolution ComboBox for QA dropdown capture
     private ComboBox? activeResolutionCombo;
 
+    // Mods Library view state
+    private string modsTab = "game";
+    private string modSearchQuery = "";
+    private string modCategoryFilter = "All";
+    private string? selectedModId;
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 

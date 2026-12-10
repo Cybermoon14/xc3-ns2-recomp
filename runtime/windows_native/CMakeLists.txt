@@ -362,7 +362,13 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     add_custom_command(OUTPUT "${r6_generated}"
       COMMAND "${Python3_EXECUTABLE}" -B "${r6_patch}" "${r6_romfs}" "${r6_generated}"
       DEPENDS "${r6_patch}" "${r6_romfs}" VERBATIM)
-    target_sources(xc3 PRIVATE "${r6_generated}" ../first_boot/controller_prompts.cpp)
+    set(mod_shaders_patch "${workspace}/tools/patch_nvn_shaders.py")
+    set(mod_shaders_src "${vendor}/runtime/src/gfx/nvn/nvn_shaders.cpp")
+    set(mod_shaders_gen "${CMAKE_CURRENT_BINARY_DIR}/nvn_shaders_mod.cpp")
+    add_custom_command(OUTPUT "${mod_shaders_gen}"
+      COMMAND "${Python3_EXECUTABLE}" -B "${mod_shaders_patch}" "${mod_shaders_src}" "${mod_shaders_gen}"
+      DEPENDS "${mod_shaders_patch}" "${mod_shaders_src}" VERBATIM)
+    target_sources(xc3 PRIVATE "${r6_generated}" "${mod_shaders_gen}" ../first_boot/controller_prompts.cpp)
     target_include_directories(xc3 PRIVATE "../first_boot")
     target_compile_definitions(xc3 PRIVATE OUROBOROS_R6_PROMPTS=1)
     target_link_libraries(xc3 PRIVATE bcrypt)
