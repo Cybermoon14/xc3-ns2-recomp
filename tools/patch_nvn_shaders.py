@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch NXRT's nvn_shaders.cpp so ShaderCache loads a secondary mod shader cache without altering the base pack."""
+"""Generate the XC3 shader cache with isolated mod shaders and lossless base-pack updates."""
 import argparse
 from pathlib import Path
 
@@ -124,7 +124,7 @@ ModShaderStore& mod_shaders() {
         helper_block + '\n// ---- the runtime cache ----------------------------------------------------------------------------------------------',
     )
 
-    # 2. Initialize mod_shaders() whenever ShaderCache opens (or as fallback if primary cache failed/already opened).
+    # Snapshot the mod index before the base preload starts.
     replace(
         '''    dir_ = dir;
     open_ = true;
@@ -137,27 +137,94 @@ ModShaderStore& mod_shaders() {
     pack_open();''',
     )
 
-    # 3. Fallback read_spv -> mod_shaders().read_spv when primary pack & dir lack hash.spv
+    # On a cold miss, a mod module and its resources record must come from the same store.
     replace(
-        '''    pre_from_files_.fetch_add(1, std::memory_order_relaxed);
-    return read_file(dir_ + "/" + hash + ".spv", out);''',
-        '''    pre_from_files_.fetch_add(1, std::memory_order_relaxed);
-    if (read_file(dir_ + "/" + hash + ".spv", out)) return true;
-    return mod_shaders().read_spv(hash, out);''',
+        '''    std::unique_ptr<Preloaded> pre = take_preloaded(hash);   // waits for a worker that is reading this file: one read, not two
+    std::vector<uint32_t> words;''',
+        '''    std::unique_ptr<Preloaded> pre = take_preloaded(hash);   // waits for the base preload if one is in flight
+    std::string mod_record;
+    std::vector<uint32_t> words;''',
+    )
+    replace(
+        '''        if (!read_spv(hash, bytes) || bytes.empty() || bytes.size() % 4) {
+            dump_missing_block(hash, code, control, code_size);
+            return miss("no usable " + dir_ + "/" + hash + ".spv");
+        }''',
+        '''        if (!read_spv(hash, bytes) || bytes.empty() || bytes.size() % 4) {
+            if (record_ptr || !mod_shaders().lookup(hash, mod_record) ||
+                !mod_shaders().read_spv(hash, bytes) || bytes.empty() || bytes.size() % 4) {
+                dump_missing_block(hash, code, control, code_size);
+                return miss("no usable " + dir_ + "/" + hash + ".spv");
+            }
+            record_ptr = &mod_record;
+        }''',
     )
 
-    # 4. In ShaderCache::find(), fall back to mod_shaders().lookup() if hash is absent from primary lines_
+    # Discard no data from existing installs. Ignore unfinished updates written by older,
+    # potentially lossy runtimes and publish corrected updates under a distinct suffix.
+    text = text.replace("preload.pack.new", "preload.pack.next")
+    replace('fresh = widen(pack_path(dir_, ".new"))', 'fresh = widen(pack_path(dir_, ".next"))')
+    replace('out = widen(pack_path(dir_, ".new"))', 'out = widen(pack_path(dir_, ".next"))')
+
+    # Keep a receipt-pinned pack read-only when requested.
     replace(
-        '''            if (auto ln = lines_.find(hash); ln != lines_.end()) {
-                record = column_text(std::string_view(results_.data() + ln->second.first, ln->second.second), resources_col_);
-                have_record = true;
+        '''uint64_t fnv1a64(std::string_view s) {''',
+        '''bool pack_writable() {
+    static const bool on = nxrt::config_get_bool("nvn", "shader_pack_write", true);
+    return on;
+}
+
+uint64_t fnv1a64(std::string_view s) {''',
+    )
+    replace(
+        '''    if (GetFileAttributesW(fresh.c_str()) != INVALID_FILE_ATTRIBUTES && !MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))''',
+        '''    if (pack_writable() && GetFileAttributesW(fresh.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        !MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))''',
+    )
+
+    # The preload order is a usage sample. It can omit valid base shaders and contain mod-only hashes.
+    replace(
+        '''    if (pack_enabled()) {
+        size_t missing = 0;
+        for (const std::string& h : pre_list_)
+            if (!pack_.count(h)) missing++;''',
+        '''    if (pack_enabled() && pack_writable()) {
+        size_t missing = 0;
+        for (const std::string& h : pre_list_)
+            if (lines_.count(h) && !pack_.count(h) && file_mtime(dir_ + "/" + h + ".spv")) missing++;''',
+    )
+    replace(
+        '''    std::vector<PackDiskEntry> idx;
+    idx.reserve(pre_list_.size());
+    std::unordered_set<std::string> seen;''',
+        '''    std::vector<std::string> keys = pre_list_;
+    keys.reserve(keys.size() + pack_.size());
+    for (const auto& entry : pack_) keys.push_back(entry.first);
+    // Retain cold entries in their original physical order after the hot sequence.
+    std::sort(keys.begin() + pre_list_.size(), keys.end(), [this](const auto& a, const auto& b) {
+        return pack_.at(a).offset < pack_.at(b).offset;
+    });
+    std::vector<PackDiskEntry> idx;
+    idx.reserve(keys.size());
+    std::unordered_set<std::string> seen;''',
+    )
+    replace(
+        '''    for (const std::string& hash : pre_list_) {''',
+        '''    for (const std::string& hash : keys) {''',
+    )
+    replace(
+        '''            if (!read_at(pack_file_, it->second.offset, comp.data(), it->second.csize)) {
+                skipped++;
+                continue;
             }''',
-        '''            if (auto ln = lines_.find(hash); ln != lines_.end()) {
-                record = column_text(std::string_view(results_.data() + ln->second.first, ln->second.second), resources_col_);
-                have_record = true;
-            } else {
-                have_record = mod_shaders().lookup(hash, record);
+        '''            if (!read_at(pack_file_, it->second.offset, comp.data(), it->second.csize)) {
+                ok = false;
+                break;
             }''',
+    )
+    replace(
+        '''    ok = ok && cc && !idx.empty();''',
+        '''    ok = ok && cc && reused == pack_.size() && compressed != 0;''',
     )
 
     return text
