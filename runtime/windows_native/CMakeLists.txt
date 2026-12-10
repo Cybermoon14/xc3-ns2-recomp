@@ -416,6 +416,17 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     target_compile_definitions(xc3 PRIVATE OUROBOROS_P1_PERFORMANCE=1)
   endif()
   target_sources(xc3 PRIVATE "${xc3_replay_tu}" "${xc3_ww_tu}" "${xc3_pool_tu}")
+  # Keep the existing pipeline cache identity and its on-disk format.
+  if(OUROBOROS_P1_PERFORMANCE)
+    set(p2_pipeline_patch "${workspace}/tools/patch_p2_pipeline.py")
+    set(p2_pipeline_src "${vendor}/runtime/src/gfx/nvn/nvn_pipeline.cpp")
+    set(p2_pipeline_tu "${CMAKE_CURRENT_BINARY_DIR}/nvn_pipeline_p2.cpp")
+    add_custom_command(OUTPUT "${p2_pipeline_tu}"
+      COMMAND "${Python3_EXECUTABLE}" -B "${p2_pipeline_patch}" "${p2_pipeline_src}" "${p2_pipeline_tu}"
+      DEPENDS "${p2_pipeline_patch}" "${p2_pipeline_src}" "${p1_patch}" VERBATIM)
+    target_sources(xc3 PRIVATE "${p2_pipeline_tu}")
+  endif()
+
   if(OUROBOROS_R6_PROMPTS)
     if(NOT OUROBOROS_R5_STABILITY OR NOT OUROBOROS_PLAY_UI)
       message(FATAL_ERROR "R6 prompts require the R5 stability and play UI targets")
