@@ -23,6 +23,7 @@
 #include <nxrt/nvn.h>
 #include <nxrt/nvn_backend.h>
 #include <nxrt/platform.h>
+#include <nxrt/tt.h>
 #ifdef OUROBOROS_PLAY_UI
 #include <cmath>
 #include <nxrt/frame_limiter.h>
@@ -283,6 +284,10 @@ void trace_nvn_call(::Ctx* ctx) {
         }
     }
     originals[Index](ctx);
+    if constexpr (Index == 4) {
+        static const bool test_frames = nxrt::tt::enabled();
+        if (test_frames) nxrt::tt::frame_boundary(ctx);
+    }
     if (!seen[Index].test_and_set(std::memory_order_relaxed)) {
         if constexpr (Index < 2)
             NXLOG_I("ouroboros", "%s result=0x%x caller=0x%llx", observed_calls[Index],
