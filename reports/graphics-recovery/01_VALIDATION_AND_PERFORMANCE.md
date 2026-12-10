@@ -1,5 +1,28 @@
 # Graphics recovery — validation and performance
 
+## R4 scoped verification
+
+| Item | Result |
+| --- | --- |
+| Starting checkpoint | `df2f0a38cec662ca8160dc8be3b5d259b3b90b82` (atop diagnostic checkpoint `8f49992171af8f344824852907f7e9ed96883845` and R3 reference `99efd3526cceb2dd443d1c8f6c85da318ac71614`) |
+| R4 branch | `feature/graphics-fidelity-r4` |
+| R4 candidate | `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate` (`582,759,489` bytes / `555.76 MiB` < 1 GiB) |
+| R4 runtime SHA-256 | `c7ede3a0e870600a2eb85bf5b56bca0c9ecb77e6f6637bb921a44976f41ac4f3` (`181,200,896` bytes, incremental Ninja link reusing lifted objects and R3 diagnostic hooks) |
+| Sealed base shader pack | Unchanged `30,776` entries, SHA-256 `de4e80e45b13bbab32c1982e3efa8b3e0d9c707eaf5ab5d0d14f708260f7d18a`, `shader_pack_write = 0` |
+| Protected rollbacks | R3 ref `f7961b73d39df6eb9d07304452eb20f5d5c4fd48cad6548436fafb1e7a0885a4`, R3 diagnostics `b8b073d16dbaa9984761c79322d248c7199356bbe41cebaade93e87fd188125e`, and `M:\Nova pasta` verified untouched |
+
+Five targeted checks ran (within the 4–6 R4 verification budget; no full regression suite or automated gameplay launch was run):
+
+| Case | Result |
+| --- | --- |
+| 1. Offline SPIR-V alignment & validation | `align_nvn1_vs_glpos_fma_order()` aligned **103/103** Switch 1 mod vertex shaders (79 Nia + 24 Mio; all 10 active Origin Nia VSs = exact 7 swaps: 4 VP + 3 skinning). **103/103** passed `spirv-val --target-env vulkan1.3`, **100%** idempotent on re-run, **102** non-VS mod modules untouched, and **4/4** Vanilla Switch 2 `NVN2` VSs (`dd7552fe43e1c68d`, `a3535b19ac95d148`, `5d18695729559a44`, `6b8d8ee253ed0840`) untouched (`0` swaps). |
+| 2. Exact IEEE-754 `float32 + fmaf` equivalence | Over `100,000` Origin Interior perspective/bone transforms (`±200 m`), unaligned `NVN1` diverged from `NVN2` on `27,541/100,000` vertices (`27.54%`, max `271 ULP`); aligned `NVN1` diverged on **`0/100,000` (`0.000%`, `0 ULP`)**. |
+| 3. C++ runtime `align_nvn1_mod_vs_glpos()` parity | Compiled the exact function extracted from generated `nvn_shaders_mod.cpp` with `clang-cl` C++20 and verified **103/103 byte-identical** outputs vs Python `mod_converter.py`, 100% idempotence (also catching and fixing an initial live-mutation DFS traversal defect via deferred `PendingSwap`), and `0` swaps on Vanilla `NVN2` `dd7552fe43e1c68d`. |
+| 4. Mod shader isolation & toggle | Verified `from_mod && !read_control(control).nvn2 && mod_vs_zprepass_align_enabled()` guard and `[nvn] mod_vs_zprepass_align` config key in `nvn_shaders_mod.cpp`; verified Nia ON (`158` aligned active shaders) → OFF (`0` active shaders, merged cache removed) in an isolated temp sandbox without touching the base pack. |
+| 5. Candidate & protected reference integrity | Verified R4 receipt, `xc3.exe` digest, sealed base pack, `internal_resolution = fixed_1080p`, `button_prompts = ps5`, `mod_vs_zprepass_align = 1`, both reference mods staged and disabled at start (`0` active mod shaders), size `< 1 GiB`, and unchanged digests on R3 ref, R3 diagnostics, and `M:\Nova pasta`. |
+
+Owner gameplay validation of Nia and Mio custom outfits in Origin Interior (and any distant Dannagh terrain capture under the owner's framing) remains the next acceptance gate.
+
 ## R3 scoped verification
 
 | Item | Result |

@@ -151,6 +151,190 @@ def extract_hcps_shaders(wismt_bytes: bytes) -> list[dict]:
     return out
 
 
+def align_nvn1_vs_glpos_fma_order(spv_bytes: bytes) -> tuple[bytes, int]:
+    """Align Switch 1 NVN1 vertex shader gl_Position dot-product FMA order to Switch 2 NVN2.
+
+    XC3 Switch 2 Z-prepass (e.g. dd7552fe43e1c68d) and vanilla NVN2 color vertex shaders evaluate
+    skinning and ViewProjection dot products in (y, x, z, w) order:
+        t0 = OpFMul(y, M1); t1 = Fma(x, M0, t0); t2 = Fma(z, M2, t1); ...
+    Switch 1 NVN1 mod vertex shaders evaluate the same dot products in (x, y, z, w) order with
+    NoContraction set on every op, causing 1-271 ULP D32F depth divergence that fails
+    VK_COMPARE_OP_EQUAL in Z-prepass areas (e.g. Origin Interior) and leaves unwritten G-buffer holes.
+
+    This in-place pass swaps (a0, b0) <-> (a1, b1) strictly inside the backward dependency cone of
+    gl_Position.{x,y,z,w} when a single-use OpFMul feeds GLSL.std.450 Fma, both terms reference
+    components 0 and 1 of the same Input or Uniform source, and SSA dominance holds strictly.
+    It preserves SPIR-V word count, SSA IDs, NoContraction decorations, and is idempotent.
+    """
+    if len(spv_bytes) < 20 or len(spv_bytes) % 4 != 0:
+        return spv_bytes, 0
+    words = list(struct.unpack(f"<{len(spv_bytes) // 4}I", spv_bytes))
+    if words[0] != 0x07230203:
+        return spv_bytes, 0
+
+    OP_NAME, OP_MEMBER_NAME = 5, 6
+    OP_EXT_INST_IMPORT, OP_EXT_INST, OP_ENTRY_POINT = 11, 12, 15
+    OP_TYPE_POINTER, OP_CONSTANT = 32, 43
+    OP_VARIABLE, OP_LOAD, OP_STORE, OP_ACCESS_CHAIN = 59, 61, 62, 65
+    OP_DECORATE, OP_MEMBER_DECORATE = 71, 72
+    OP_FADD, OP_FMUL = 129, 133
+    STORAGE_INPUT, STORAGE_UNIFORM, STORAGE_OUTPUT = 1, 2, 3
+    GLSL_FMA = 50
+
+    insts: list[tuple[int, int, list[int]]] = []
+    pos = 5
+    while pos < len(words):
+        wc = words[pos] >> 16
+        if wc == 0 or pos + wc > len(words):
+            return spv_bytes, 0
+        insts.append((pos, words[pos] & 0xFFFF, words[pos + 1 : pos + wc]))
+        pos += wc
+
+    is_vertex = False
+    glsl_ext: set[int] = set()
+    pos_types: set[int] = set()
+    ptrs: dict[int, tuple[int, int]] = {}
+    pos_vars: set[int] = set()
+    input_vars: set[int] = set()
+    uniform_vars: set[int] = set()
+    int_consts: dict[int, int] = {}
+
+    for _off, op, ops in insts:
+        if op == OP_ENTRY_POINT and len(ops) >= 1 and ops[0] == 0:
+            is_vertex = True
+        elif op == OP_EXT_INST_IMPORT and len(ops) >= 2:
+            raw = b"".join(struct.pack("<I", w) for w in ops[1:])
+            if raw.split(b"\x00", 1)[0] == b"GLSL.std.450":
+                glsl_ext.add(ops[0])
+        elif op == OP_MEMBER_DECORATE and len(ops) >= 4 and ops[1] == 0 and ops[2] == 11 and ops[3] == 0:
+            pos_types.add(ops[0])
+        elif op == OP_TYPE_POINTER and len(ops) >= 3:
+            ptrs[ops[0]] = (ops[1], ops[2])
+        elif op == OP_VARIABLE and len(ops) >= 3:
+            sc = ops[2]
+            if sc == STORAGE_OUTPUT and ptrs.get(ops[0], (None, None))[1] in pos_types:
+                pos_vars.add(ops[1])
+            elif sc == STORAGE_INPUT:
+                input_vars.add(ops[1])
+            elif sc == STORAGE_UNIFORM:
+                uniform_vars.add(ops[1])
+        elif op == OP_CONSTANT and len(ops) == 3:
+            int_consts[ops[1]] = ops[2]
+
+    if not is_vertex or not glsl_ext or not pos_vars:
+        return spv_bytes, 0
+
+    def_i: dict[int, int] = {}
+    uses: dict[int, int] = {}
+    stores: dict[int, list[tuple[int, int]]] = {}
+    acs: dict[int, tuple[int, list[int]]] = {}
+
+    for idx, (_off, op, ops) in enumerate(insts):
+        if op in (OP_NAME, OP_MEMBER_NAME, OP_DECORATE, OP_MEMBER_DECORATE, OP_ENTRY_POINT):
+            continue
+        if op in (OP_LOAD, OP_ACCESS_CHAIN, OP_FMUL, OP_FADD, OP_EXT_INST, OP_VARIABLE) and len(ops) >= 2:
+            def_i[ops[1]] = idx
+            used = ops[4:] if op == OP_EXT_INST else ops[2:]
+            for u in used:
+                uses[u] = uses.get(u, 0) + 1
+            if op == OP_ACCESS_CHAIN and len(ops) >= 4:
+                acs[ops[1]] = (ops[2], ops[3:])
+        elif op == OP_STORE and len(ops) >= 2:
+            stores.setdefault(ops[0], []).append((idx, ops[1]))
+            uses[ops[0]] = uses.get(ops[0], 0) + 1
+            uses[ops[1]] = uses.get(ops[1], 0) + 1
+        else:
+            for u in ops:
+                uses[u] = uses.get(u, 0) + 1
+
+    in_comp_var: dict[int, tuple[int, int]] = {}
+    for ptr, sl in stores.items():
+        if len(sl) == 1 and sl[0][1] in def_i:
+            _, vop, vops = insts[def_i[sl[0][1]]]
+            if vop == OP_LOAD and len(vops) >= 3 and vops[2] in acs:
+                base, idxs = acs[vops[2]]
+                if base in input_vars and len(idxs) == 1 and int_consts.get(idxs[0]) in (0, 1):
+                    in_comp_var[ptr] = (base, int_consts[idxs[0]])
+
+    def operand_tag(val_id: int):
+        if val_id not in def_i:
+            return None
+        _, op, ops = insts[def_i[val_id]]
+        if op != OP_LOAD or len(ops) < 3:
+            return None
+        ptr = ops[2]
+        if ptr in acs:
+            base, idxs = acs[ptr]
+            if base in uniform_vars and len(idxs) >= 2:
+                comp = int_consts.get(idxs[-1])
+                if comp in (0, 1):
+                    return ("ubo", (base, tuple(int_consts.get(x, x) for x in idxs[:-1])), comp)
+            if base in input_vars and len(idxs) == 1:
+                comp = int_consts.get(idxs[0])
+                if comp in (0, 1):
+                    return ("in", base, comp)
+        if ptr in in_comp_var:
+            base, comp = in_comp_var[ptr]
+            return ("in", base, comp)
+        return None
+
+    roots: list[int] = []
+    for aid, (base, idxs) in acs.items():
+        if (
+            base in pos_vars
+            and len(idxs) == 2
+            and int_consts.get(idxs[0]) == 0
+            and int_consts.get(idxs[1]) in (0, 1, 2, 3)
+            and aid in stores
+        ):
+            for _, val_id in stores[aid]:
+                roots.append(val_id)
+
+    visited: set[int] = set()
+    stack = list(roots)
+    swapped: set[int] = set()
+
+    while stack:
+        vid = stack.pop()
+        if vid in visited or vid not in def_i:
+            continue
+        visited.add(vid)
+        idx = def_i[vid]
+        off, op, ops = insts[idx]
+        if op == OP_LOAD and len(ops) >= 3:
+            ptr = ops[2]
+            if ptr in stores and len(stores[ptr]) == 1 and stores[ptr][0][0] < idx:
+                stack.append(stores[ptr][0][1])
+        elif op in (OP_FADD, OP_FMUL) and len(ops) >= 4:
+            stack.extend((ops[2], ops[3]))
+        elif op == OP_EXT_INST and len(ops) >= 7 and ops[2] in glsl_ext and ops[3] == GLSL_FMA:
+            a1, b1, acc = ops[4], ops[5], ops[6]
+            stack.extend((a1, b1, acc))
+            if acc in def_i and acc not in swapped and uses.get(acc, 0) == 1:
+                mi = def_i[acc]
+                moff, mop, mops = insts[mi]
+                if (
+                    mop == OP_FMUL
+                    and len(mops) >= 4
+                    and mi < idx
+                    and def_i.get(a1, len(insts)) < mi
+                    and def_i.get(b1, len(insts)) < mi
+                ):
+                    a0, b0 = mops[2], mops[3]
+                    t0 = operand_tag(a0) or operand_tag(b0)
+                    t1 = operand_tag(a1) or operand_tag(b1)
+                    if t0 and t1 and t0[0] == t1[0] and t0[1] == t1[1] and t0[2] == 0 and t1[2] == 1:
+                        words[moff + 3] = a1
+                        words[moff + 4] = b1
+                        words[off + 5] = a0
+                        words[off + 6] = b0
+                        swapped.add(acc)
+
+    if not swapped:
+        return spv_bytes, 0
+    return struct.pack(f"<{len(words)}I", *words), len(swapped)
+
+
 def _file_sha256(p: Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as f:
@@ -215,6 +399,7 @@ def analyze_and_convert_mod_shaders(
         "translator": t_sha,
         "validator": v_sha,
         "target": "vulkan1.3",
+        "nvn1_zprepass_align": 1,
     }, sort_keys=True)
     fingerprint = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()
 
@@ -282,6 +467,8 @@ def analyze_and_convert_mod_shaders(
 
         staged = work / "staged"
         staged.mkdir()
+        aligned_vs_count = 0
+        align_warnings: list[str] = []
         for row in lines[1:]:
             if not row.strip():
                 continue
@@ -290,24 +477,48 @@ def analyze_and_convert_mod_shaders(
             status = parts[st_idx]
             spv = out / f"{h16}.spv"
             if status in ("ok", "ok-retry") and spv.is_file() and spv.stat().st_size > 0:
-                shutil.copyfile(spv, staged / f"{h16}.spv")
+                dst = staged / f"{h16}.spv"
+                blk = unique_blocks.get(h16)
+                if blk and blk.get("cid") != 201 and blk.get("stage") == "vertex":
+                    raw_spv = spv.read_bytes()
+                    aligned_spv, swaps = align_nvn1_vs_glpos_fma_order(raw_spv)
+                    if swaps > 0:
+                        cand = work / f"{h16}.aligned.spv"
+                        cand.write_bytes(aligned_spv)
+                        val = subprocess.run(
+                            [str(tool_v), "--target-env", "vulkan1.3", str(cand)],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                        )
+                        if val.returncode == 0:
+                            shutil.copyfile(cand, dst)
+                            aligned_vs_count += 1
+                        else:
+                            shutil.copyfile(spv, dst)
+                            align_warnings.append(f"Skipped Z-prepass FMA alignment for {h16} (spirv-val failed)")
+                    else:
+                        shutil.copyfile(spv, dst)
+                else:
+                    shutil.copyfile(spv, dst)
                 good_rows.append(row)
                 good_hashes.append(h16)
             else:
                 failed_details.append(f"{h16}:{parts[err_idx] if err_idx < len(parts) else status}")
 
+        warnings = list(align_warnings)
+        if failed_details:
+            warnings.append(
+                f"{len(failed_details)} shader(s) failed offline SPIR-V translation: {', '.join(failed_details[:5])}"
+            )
         summary = {
             "status": "converted" if not failed_details else "partial",
             "needs_shader_translation": True,
             "wismt": wismt_reports,
             "total_unique_custom_shaders": len(unique_blocks),
             "translated_count": len(good_hashes),
+            "aligned_vertex_shaders": aligned_vs_count,
             "failed_count": len(failed_details),
             "hashes": good_hashes,
-            "warnings": (
-                [f"{len(failed_details)} shader(s) failed offline SPIR-V translation: {', '.join(failed_details[:5])}"]
-                if failed_details else []
-            ),
+            "warnings": warnings,
         }
         (staged / "results.tsv").write_text(
             lines[0] + "\n" + "".join(r + "\n" for r in good_rows), encoding="utf-8", newline="\n"

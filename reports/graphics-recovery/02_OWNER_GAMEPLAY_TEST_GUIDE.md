@@ -1,5 +1,21 @@
 # Graphics recovery — owner gameplay checks
 
+## R4 owner checks (Nia & Mio Switch 1 mods, terrain capture)
+
+Open the [R4 launcher](<M:/Project Ouroboros/Builds/graphics-recovery-r4-candidate/launcher/xc3-launcher.exe>). Both general game mods start disabled, PS5 prompts are configured, fixed 1920×1080 is configured, and the isolated completed save is ready.
+
+1. **Nia custom outfit in Origin Interior (primary verification):**
+   - In the R4 launcher **Mods** page, enable **only** `nia_blade_cosplay` (keep Mio disabled), then click **Play**.
+   - Load the Origin Interior (`Hangar, Lower: Main Gate`) autosave/save and inspect Nia close-up, mid-range, and while orbiting the camera and moving around.
+   - Verify that the intermittent black pixel holes, fragmentation, and flickering across Nia's face, torso, hands, thighs, and skirt are eliminated.
+   - *(Optional instant A/B rollback check without rebuilding)*: To confirm the exact mechanism on the same pose, set `mod_vs_zprepass_align = 0` under `[nvn]` in `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate\sandbox\nxrt.ini` against unaligned shaders (or compare against `M:\Project Ouroboros\Builds\graphics-recovery-r3-diagnostics`), then restore `mod_vs_zprepass_align = 1`.
+2. **Mio custom outfit (secondary verification):**
+   - Disable Nia, enable **only** `mio_nia_blade_outfit_uncensored`, restart, and verify Mio's DLC03 outfit renders cleanly in Origin Interior and open field without fragmentation, then test both mods enabled together.
+   - Disable both mods again and confirm vanilla outfits and PS5 controller glyphs remain intact.
+3. **Distant terrain capture (if the Dannagh dotted band reappears):**
+   - With both mods disabled, travel to Zorza's Stonehammer in Dannagh Desert and align the camera to the exact angle where the dotted bands previously appeared.
+   - Trigger a paired capture via `Compare.cmd FixedTAAU Dump` (or `Trace 75`) so the exact pre-reconstruction G-buffer, shadow map, and camera framing can be inspected.
+
 ## R3 owner comparisons
 
 Open the [R3 launcher](<M:/Project Ouroboros/Builds/graphics-recovery-r3-candidate/launcher/xc3-launcher.exe>) or use the command below. Both general game mods start off and the completed save is already copied. Leave the mods off for the two graphics comparisons.
