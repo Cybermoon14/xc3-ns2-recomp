@@ -38,9 +38,11 @@ public partial class MainWindow : Window
     private static readonly RuntimeSetting Prompt =
         new("nxrt.ini", "controls", "button_prompts", "Selected for next launch", "auto", ["auto", "xbox", "ps4", "ps5", "nintendo"]);
     private static readonly RuntimeSetting Upscale =
-        new("nxrt.ini", "dlss", "upscaler", "Upscaling", "taau", ["taau", "dlss", "fsr3"]);
+        new("nxrt.ini", "dlss", "upscaler", "Upscaling", "taau", ["taau", "dlss", "fsr3", "bilinear", "spatial"]);
     private static readonly RuntimeSetting Quality =
         new("nxrt.ini", "upscale", "render_quality", "Render quality", "native", ["native", "quality", "balanced", "performance"]);
+    private static readonly RuntimeSetting InternalResolution =
+        new("nxrt.ini", "upscale", "internal_resolution", "Internal Resolution Policy", "dynamic", ["dynamic", "fixed_1080p"]);
     private static readonly RuntimeSetting InterfaceLanguage =
         new("nxrt.ini", "ouroboros", "ui_language", "Interface language", Locale.Default, Locale.Codes);
     private static readonly RuntimeSetting WindowModeSetting =
@@ -116,6 +118,7 @@ public partial class MainWindow : Window
     private string gfxPrewarm = "1";
     private string gfxUpscaler = "taau";
     private string gfxQuality = "native";
+    private string gfxInternalResolution = "dynamic";
     private bool gfxCustomRes;
 
     // Cached reference to Resolution ComboBox for QA dropdown capture
@@ -599,7 +602,9 @@ public partial class MainWindow : Window
         gfxFpsLimit = ReadCfg(FpsLimitSetting);
         gfxPrewarm = ReadCfg(ShaderPrewarmSetting);
         gfxUpscaler = ReadCfg(Upscale);
+        if (gfxUpscaler == "spatial") gfxUpscaler = "bilinear";
         gfxQuality = ReadCfg(Quality);
+        gfxInternalResolution = ReadCfg(InternalResolution);
         string res = $"{gfxWidth}x{gfxHeight}";
         gfxCustomRes = res is not ("1280x720" or "1600x900" or "1920x1080" or "2560x1440" or "3840x2160");
         gfxDraftLoaded = true;

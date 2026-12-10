@@ -1,4 +1,13 @@
 {
+  "Dynamic Resolution": "Dynamic Resolution",
+  "Fixed 1920 x 1080": "Fixed 1920 x 1080",
+  "Internal Resolution Policy": "Internal Resolution Policy",
+  "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.": "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.",
+  "Spatial": "Spatial",
+  "Bilinear reconstruction without temporal history.": "Bilinear reconstruction without temporal history.",
+  "Render Target Profile": "Render Target Profile",
+  "Native attachment profile": "Native attachment profile",
+  "The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart.": "The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart.",
   "  [F1] Menu  [F10] HUD  [F11/Alt+Enter] Fullscreen  [L/R] Tabs": "  [F1] Menu  [F10] HUD  [F11/Alt+Enter] Fullscreen  [L/R] Tabs",
   " - Active": " - Active",
   "(Local only - zero dumps, keys, or saves)": "(Local only - zero dumps, keys, or saves)",

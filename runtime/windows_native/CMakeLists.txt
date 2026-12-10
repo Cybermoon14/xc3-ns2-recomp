@@ -251,6 +251,24 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
       "${dependencies}/imgui" "${dependencies}/sdl3/include")
     target_compile_definitions(xc3 PRIVATE OUROBOROS_R3_TEMPORAL=1)
   endif()
+  option(OUROBOROS_SCENE_RESOLUTION "Enable XC3 scene-resolution telemetry and the 1080p comparison request" OFF)
+  if(OUROBOROS_SCENE_RESOLUTION)
+    if(NOT OUROBOROS_R3_TEMPORAL)
+      message(FATAL_ERROR "The XC3 scene-resolution adapter requires OUROBOROS_R3_TEMPORAL")
+    endif()
+    set(scene_patch "${workspace}/tools/patch_xc3_scene_resolution.py")
+    set(scene_overlay "${CMAKE_CURRENT_BINARY_DIR}/overlay_scene.cpp")
+    add_custom_command(OUTPUT "${scene_overlay}"
+      COMMAND "${Python3_EXECUTABLE}" -B "${scene_patch}" "${vendor}/runtime" "${scene_overlay}"
+      DEPENDS "${scene_patch}" "${r3_temporal_patch}" "${vendor}/runtime/src/gfx/overlay.cpp" VERBATIM)
+    target_sources(xc3 PRIVATE "${scene_overlay}" ../first_boot/xc3_scene_resolution.cpp)
+    set_property(SOURCE "${r3_temporal_cpp}" ../first_boot/boot.cpp ../first_boot/xc3_play_ui.cpp
+      APPEND PROPERTY COMPILE_DEFINITIONS OUROBOROS_SCENE_RESOLUTION=1)
+    set_property(SOURCE "${r3_temporal_cpp}" "${scene_overlay}" APPEND PROPERTY
+      INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../first_boot")
+    set_property(SOURCE "${scene_overlay}" APPEND PROPERTY
+      INCLUDE_DIRECTORIES "${dependencies}/imgui/backends")
+  endif()
   option(OUROBOROS_TEMPORAL_PROBE "Compile safe opt-in temporal stage readbacks" OFF)
   if(OUROBOROS_TEMPORAL_PROBE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)

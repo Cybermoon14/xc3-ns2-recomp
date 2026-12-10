@@ -1,4 +1,13 @@
 {
+  "Dynamic Resolution": "動的解像度",
+  "Fixed 1920 x 1080": "1920 x 1080 固定",
+  "Internal Resolution Policy": "内部解像度モード",
+  "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.": "固定モードにはネイティブプロファイルと 1920 x 1080 のゲーム出力が必要です。再起動が必要です。",
+  "Spatial": "空間",
+  "Bilinear reconstruction without temporal history.": "時間履歴を使わないバイリニア再構成。",
+  "Render Target Profile": "レンダーターゲットプロファイル",
+  "Native attachment profile": "ネイティブプロファイル",
+  "The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart.": "ゲームは3Dシーンのサイズを変更する場合があります。実測値はパフォーマンスオーバーレイで確認できます。再起動が必要です。",
   "  [F1] Menu  [F10] HUD  [F11/Alt+Enter] Fullscreen  [L/R] Tabs": "  [F1] メニュー  [F10] HUD  [F11/Alt+Enter] 全画面  [L/R] タブ",
   " - Active": "（使用中）",
   "(Local only - zero dumps, keys, or saves)": "（ローカル専用。ダンプ、鍵、セーブは含まれません）",

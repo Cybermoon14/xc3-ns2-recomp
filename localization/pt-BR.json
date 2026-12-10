@@ -1,4 +1,13 @@
 {
+  "Dynamic Resolution": "Resolução dinâmica",
+  "Fixed 1920 x 1080": "1920 x 1080 fixos",
+  "Internal Resolution Policy": "Política de resolução interna",
+  "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.": "O modo fixo requer o perfil nativo e saída do jogo de 1920 x 1080. Requer reiniciar.",
+  "Spatial": "Espacial",
+  "Bilinear reconstruction without temporal history.": "Reconstrução bilinear sem histórico temporal.",
+  "Render Target Profile": "Perfil dos alvos de renderização",
+  "Native attachment profile": "Perfil nativo",
+  "The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart.": "O jogo pode variar o tamanho da cena 3D. Consulte as dimensões medidas no painel de desempenho. Requer reiniciar.",
   "  [F1] Menu  [F10] HUD  [F11/Alt+Enter] Fullscreen  [L/R] Tabs": "  [F1] Menu  [F10] Painel  [F11/Alt+Enter] Tela cheia  [L/R] Abas",
   " - Active": " - Ativo",
   "(Local only - zero dumps, keys, or saves)": "(Somente local, sem dumps, chaves ou saves)",

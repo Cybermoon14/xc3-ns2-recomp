@@ -1051,7 +1051,7 @@ public partial class MainWindow
         bool fsrOk = IsFsr3Available();
 
         var techGrid = new Grid { Margin = new Thickness(0, 0, 0, 16) };
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             techGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         (string Id, string Title, string Sub, string Badge, Brush BadgeCol, string Req)[] techs =
@@ -1067,7 +1067,8 @@ public partial class MainWindow
             ("taau", "Built-in TAAU", "Project Ouroboros R3 anti-ghosting temporal resolve with zero external DLLs.",
              "Built-in · Always Ready",
              ResBrush("OuroborosBlueBrush"),
-             "Validated 60 FPS default on RTX 3060")
+             "Validated 60 FPS default on RTX 3060"),
+            ("bilinear", T("Spatial"), T("Bilinear reconstruction without temporal history."), "", ResBrush("OuroborosBlueBrush"), "")
         ];
 
         for (int i = 0; i < techs.Length; i++)
@@ -1078,14 +1079,15 @@ public partial class MainWindow
             box.Children.Add(new TextBlock { Text = t.Title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
             var pill = Pill(t.Badge, t.BadgeCol, HexBrush("#111622"));
             pill.Margin = new Thickness(0, 0, 0, 10);
-            box.Children.Add(pill);
+            if (t.Badge.Length != 0) box.Children.Add(pill);
             box.Children.Add(new TextBlock { Text = t.Sub, FontSize = 12, Foreground = ResBrush("TextSecondaryBrush"), Margin = new Thickness(0, 0, 0, 8) });
-            box.Children.Add(new TextBlock { Text = t.Req, FontSize = 11, Foreground = ResBrush("TextMutedBrush") });
+            if (t.Req.Length != 0)
+                box.Children.Add(new TextBlock { Text = t.Req, FontSize = 11, Foreground = ResBrush("TextMutedBrush") });
 
             var id = t.Id;
             var tile = SelectableTile(box, sel, () => { gfxUpscaler = id; gfxDirty = true; Build(); },
                 id == "taau" ? ResBrush("OuroborosBlueBrush") : ResBrush("CrimsonPrimaryBrush"), enabled: canEdit);
-            tile.Margin = new Thickness(0, 0, i == 2 ? 0 : 12, 0);
+            tile.Margin = new Thickness(0, 0, i == techs.Length - 1 ? 0 : 12, 0);
             Grid.SetColumn(tile, i);
             techGrid.Children.Add(tile);
         }
@@ -1098,13 +1100,13 @@ public partial class MainWindow
         rqRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var rqLeft = new StackPanel();
-        rqLeft.Children.Add(new TextBlock { Text = T("Temporal Render Quality"), Style = ResStyle("FieldLabelText") });
+        rqLeft.Children.Add(new TextBlock { Text = T("Render Target Profile"), Style = ResStyle("FieldLabelText") });
         Choice[] rqChoices =
         [
-            new("native", "Native (100% / DLAA — Sharpest)"),
-            new("quality", "Quality (67% Internal → Output)"),
-            new("balanced", "Balanced (58% Internal → Output)"),
-            new("performance", "Performance (50% Internal → Output)")
+            new("native", T("Native attachment profile")),
+            new("quality", T("Quality")),
+            new("balanced", T("Balanced")),
+            new("performance", T("Performance"))
         ];
         var rqCombo = new ComboBox
         {
@@ -1127,7 +1129,8 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10, 14, 10), VerticalAlignment = VerticalAlignment.Bottom,
             Child = new TextBlock
             {
-                Text = "Frame Generation: Off (locked for deterministic frame pacing). Native mode delivers full 1920×1080 rendering with TAAU/DLAA.",
+                Text = T("The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart."),
+                TextWrapping = TextWrapping.Wrap,
                 FontSize = 12, Foreground = ResBrush("TextSecondaryBrush")
             }
         };
@@ -1135,6 +1138,37 @@ public partial class MainWindow
         rqRow.Children.Add(rqLeft);
         rqRow.Children.Add(rqNote);
         recon.Children.Add(rqRow);
+        var internalResolution = new ComboBox
+        {
+            ItemsSource = new Choice[]
+            {
+                new("dynamic", T("Dynamic Resolution")),
+                new("fixed_1080p", T("Fixed 1920 x 1080"))
+            },
+            DisplayMemberPath = "Name",
+            SelectedValuePath = "Value",
+            SelectedValue = gfxInternalResolution,
+            IsEnabled = canEdit
+        };
+        internalResolution.SelectionChanged += (_, _) =>
+        {
+            if (!rendering && internalResolution.SelectedValue is string value)
+            {
+                gfxInternalResolution = value;
+                gfxDirty = true;
+                Build();
+            }
+        };
+        var internalRow = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        internalRow.Children.Add(new TextBlock { Text = T("Internal Resolution Policy"), Style = ResStyle("FieldLabelText") });
+        internalRow.Children.Add(internalResolution);
+        internalRow.Children.Add(new TextBlock
+        {
+            Text = T("Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart."),
+            Style = ResStyle("FieldHintText"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        recon.Children.Add(internalRow);
 
         // ---- COLLAPSIBLE ADVANCED GRAPHICS EXPANDER ----
         var advBody = new StackPanel();
@@ -1180,7 +1214,7 @@ public partial class MainWindow
         {
             gfxWindowMode = "windowed"; gfxWidth = "1920"; gfxHeight = "1080"; gfxCustomRes = false;
             gfxAniso = "16"; gfxVsync = "1"; gfxFpsLimit = "60"; gfxPrewarm = "1";
-            gfxUpscaler = "taau"; gfxQuality = "native"; gfxDirty = true;
+            gfxUpscaler = "taau"; gfxQuality = "native"; gfxInternalResolution = "dynamic"; gfxDirty = true;
             Build();
         });
         resetBtn.IsEnabled = canEdit;
@@ -1200,6 +1234,7 @@ public partial class MainWindow
                 RuntimeConfig.Write(folder, ShaderPrewarmSetting, gfxPrewarm);
                 RuntimeConfig.Write(folder, Upscale, gfxUpscaler);
                 RuntimeConfig.Write(folder, Quality, gfxQuality);
+                RuntimeConfig.Write(folder, InternalResolution, gfxInternalResolution);
                 gfxDirty = false;
                 Status("Graphics settings saved to controls.ini and nxrt.ini.");
             }

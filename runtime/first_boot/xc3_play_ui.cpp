@@ -286,8 +286,8 @@ constexpr const char* kTemporalLabels[] = {
 constexpr const char* kRenderQualityVals[] = {"native", "quality", "balanced", "performance"};
 
 constexpr const char* kRenderQualityLabels[] = {
-    "Native 1080p (Recommended)",
-    "Quality (720p -> 1080p)",
+    "Native attachment profile",
+    "Quality",
     "Balanced",
     "Performance",
 };
@@ -316,6 +316,9 @@ struct NxrtIniExtras {
     bool sdk_mutex_hle = true;               // [ouroboros] sdk_mutex_hle
     std::string temporal_upscaler = "taau";  // [dlss] upscaler
     std::string render_quality = "native";   // [upscale] render_quality
+#ifdef OUROBOROS_SCENE_RESOLUTION
+    bool fixed_internal = false;             // [upscale] internal_resolution
+#endif
     std::string hwdec_mode = "auto";         // [media] hwdec / hwdec_backend
     std::string fif_mode = "2";              // [gfx] frames_in_flight
     std::string mirror_capture = "auto";     // [nvn] mirror_capture
@@ -336,6 +339,9 @@ NxrtIniExtras load_nxrt_extras() {
     if (e.temporal_upscaler != "taau" && e.temporal_upscaler != "dlss" &&
         e.temporal_upscaler != "fsr3" && e.temporal_upscaler != "bilinear")
         e.temporal_upscaler = "taau";
+#ifdef OUROBOROS_SCENE_RESOLUTION
+    e.fixed_internal = nxrt::config_get_str("upscale", "internal_resolution", "dynamic") == "fixed_1080p";
+#endif
     e.render_quality = nxrt::config_get_str("upscale", "render_quality", "native");
     if (e.render_quality != "native" && e.render_quality != "quality" &&
         e.render_quality != "balanced" && e.render_quality != "performance")
@@ -374,6 +380,9 @@ void write_nxrt_extras(const NxrtIniExtras& e, const Settings& s) {
     nxrt::config_write("dlss", "upscaler", e.temporal_upscaler, &err);
     nxrt::config_write("dlss", "frame_gen", "off", &err);
     nxrt::config_write("upscale", "render_quality", e.render_quality, &err);
+#ifdef OUROBOROS_SCENE_RESOLUTION
+    nxrt::config_write("upscale", "internal_resolution", e.fixed_internal ? "fixed_1080p" : "dynamic", &err);
+#endif
     if (e.hwdec_mode == "off") {
         nxrt::config_write("media", "hwdec", "0", &err);
     } else {
@@ -740,13 +749,25 @@ void draw_tab_graphics(UiState& u) {
     }
 
     int rq_i = find_str_index(u.extra_edit.render_quality, kRenderQualityVals, 4, 0);
-    if (card_choice(u, "render_quality", "Temporal Render Quality",
-                    "Native 1080p bypasses the heavy Switch 2 4K spatial compute shader for crisp 60 FPS on RTX 3060. Quality renders at 720p -> 1080p. Requires restart.",
+    if (card_choice(u, "render_quality", "Render Target Profile",
+                    "The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart.",
                     kRenderQualityLabels, 4, rq_i)) {
         u.extra_edit.render_quality = kRenderQualityVals[rq_i];
         u.dirty = true;
         u.needs_restart = true;
     }
+
+#ifdef OUROBOROS_SCENE_RESOLUTION
+    const char* internal_labels[] = {"Dynamic Resolution", "Fixed 1920 x 1080"};
+    int internal_i = u.extra_edit.fixed_internal ? 1 : 0;
+    if (card_choice(u, "internal_resolution", "Internal Resolution Policy",
+                    "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.",
+                    internal_labels, 2, internal_i)) {
+        u.extra_edit.fixed_internal = internal_i == 1;
+        u.dirty = true;
+        u.needs_restart = true;
+    }
+#endif
 
     const char* scale_labels[] = {"50%", "67%", "75%", "85%", "100% (Native)", "125%", "150%"};
     int sc_i = find_scale_index(d.render_scale);

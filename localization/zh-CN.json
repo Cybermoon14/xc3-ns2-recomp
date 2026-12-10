@@ -1,4 +1,13 @@
 {
+  "Dynamic Resolution": "动态分辨率",
+  "Fixed 1920 x 1080": "固定 1920 x 1080",
+  "Internal Resolution Policy": "内部分辨率策略",
+  "Fixed 1080p requires the native attachment profile and 1920 x 1080 game output. Requires restart.": "固定模式需要原生渲染目标配置和 1920 x 1080 游戏输出。需要重启。",
+  "Spatial": "空间",
+  "Bilinear reconstruction without temporal history.": "不使用时间历史的双线性重建。",
+  "Render Target Profile": "渲染目标配置",
+  "Native attachment profile": "原生渲染目标配置",
+  "The game can vary the actual 3D scene size. Check the performance overlay for measured dimensions. Requires restart.": "游戏可调整实际 3D 场景尺寸。请在性能浮层中查看实测尺寸。需要重启。",
   "  [F1] Menu  [F10] HUD  [F11/Alt+Enter] Fullscreen  [L/R] Tabs": "  [F1] 菜单  [F10] HUD  [F11/Alt+Enter] 全屏  [L/R] 标签页",
   " - Active": "（使用中）",
   "(Local only - zero dumps, keys, or saves)": "（仅限本地，不包含转储、密钥或存档）",

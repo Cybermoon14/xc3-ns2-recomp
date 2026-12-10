@@ -139,6 +139,20 @@ def patch_api_dlss_replay(src: str) -> str:
         '                        tf.depth_inverted ? "reversed" : "forward converted to reversed", sdk_reset ? 1 : 0);\n'
         "            n.sdk_valid = true;",
     )
+    chg('#include "api_dlss.h"',
+        '#include "api_dlss.h"\n#if defined(OUROBOROS_SCENE_RESOLUTION)\n#include "xc3_scene_resolution.h"\n#endif')
+    for mode in ("u", "active"):
+        store_active = f"g_in_use.store(static_cast<int>({mode}), std::memory_order_relaxed);"
+        chg(store_active, store_active + f"""
+#if defined(OUROBOROS_SCENE_RESOLUTION)
+    if (net.method == 0 && (net.flags & kDlssFlagMvLowRes) != 0 && e->depth && e->motion) {{
+        const char* mode = {mode} == Upscaler::Bilinear ? "Spatial" : {mode} == Upscaler::Taau ? "TAAU" : upscaler_name({mode});
+        ouroboros::scene_resolution::record(
+            {{static_cast<unsigned>(c.w), static_cast<unsigned>(c.h)}},
+            {{static_cast<unsigned>(ro.w), static_cast<unsigned>(ro.h)}},
+            {{in_img.width, in_img.height}}, {{out_img.width, out_img.height}}, mode);
+    }}
+#endif""")
     return src
 
 

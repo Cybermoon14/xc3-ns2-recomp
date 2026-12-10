@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#ifdef OUROBOROS_SCENE_RESOLUTION
+#include "xc3_scene_resolution.h"
+#endif
 // The host follows the title-independent startup sequence of XC2's xc2_boot.cpp.
 #include <windows.h>
 #include <bcrypt.h>
@@ -507,6 +510,10 @@ int run(const std::filesystem::path& exefs, const std::filesystem::path& content
                 image->name().c_str(), stats.relative, stats.to_other_module, stats.to_weak_null,
                 stats.to_stub, stats.unhandled, stats.out_of_range);
     }
+    const auto main = nxrt::module_by_name("main");
+#ifdef OUROBOROS_SCENE_RESOLUTION
+    ouroboros::scene_resolution::apply_guest_policy(*main);
+#endif
     if (audit_only) {
         verify_relr(true);
         probe_tls_threads(stack_size);
@@ -515,7 +522,6 @@ int run(const std::filesystem::path& exefs, const std::filesystem::path& content
         return 0;
     }
 
-    const auto main = nxrt::module_by_name("main");
     const auto rtld = nxrt::module_by_name("rtld");
     const auto address = main->find_symbol("nnMain");
     original_main_start = nxrt::fn_lookup(main->base());
