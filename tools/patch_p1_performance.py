@@ -14,6 +14,13 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new, 1)
 
 
+def write_changed(dst: Path, text: str) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    content = text.encode("utf-8")
+    if not dst.exists() or dst.read_bytes() != content:
+        dst.write_bytes(content)
+
+
 def patch_nvn_replay(src: Path, dst: Path) -> None:
     text = src.read_text(encoding="utf-8").replace("\r\n", "\n")
 
@@ -121,8 +128,74 @@ void draw_ring_note(uint32_t count, uint32_t instances, bool indexed) {
     gpl_note_presents(cur_present);   // [nvn] gpl_async defers draws only while frames are flowing"""
     text = replace_once(text, sub_old, sub_new, "replay_begin_submit_cache")
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_text(text, encoding="utf-8")
+    # Only a complete direct binding above the pinned mirror page cap cannot
+    # switch to a snapshot later. Keep all descriptor invalidation unchanged.
+    text = replace_once(
+        text,
+        "namespace nxrt::nvn::be::gpu {",
+        "namespace nxrt::nvn::be::gpu {\nuint64_t mirror_bind_byte_limit();",
+        "declare_mirror_bind_limit",
+    )
+    text = replace_once(
+        text,
+        "BoundVbSlot g_bound_vb[16] = {};",
+        "BoundVbSlot g_bound_vb[16] = {};\n"
+        "uint16_t g_vb_always_pool_mask = 0;",
+        "replay_pool_mask",
+    )
+    text = replace_once(
+        text,
+        "    g_vb_safe_mask = 0;\n    g_bound_ib_cb = VK_NULL_HANDLE;",
+        "    g_vb_safe_mask = 0;\n    g_vb_always_pool_mask = 0;\n    g_bound_ib_cb = VK_NULL_HANDLE;",
+        "replay_clear_pool_mask",
+    )
+    text = replace_once(
+        text,
+        "            g_vb_safe_mask = 0;\n            g_vb_dirty_mask = 0xFFFF;",
+        "            g_vb_safe_mask = 0;\n            g_vb_always_pool_mask = 0;\n            g_vb_dirty_mask = 0xFFFF;",
+        "replay_clear_pool_mask_on_cb_change",
+    )
+    text = replace_once(
+        text,
+        "                g_vb_safe_mask |= 1u << binding;\n                if (!cur.valid",
+        "                g_vb_safe_mask |= 1u << binding;\n"
+        "                g_vb_always_pool_mask &= static_cast<uint16_t>(~(1u << binding));\n"
+        "                if (!cur.valid",
+        "replay_dummy_binding",
+    )
+    text = replace_once(
+        text,
+        "                else g_vb_safe_mask &= ~(1u << binding);\n",
+        "                else g_vb_safe_mask &= ~(1u << binding);\n"
+        "                const auto bit = static_cast<uint16_t>(1u << binding);\n"
+        "                if (!br.snapped && br.ok && br.buffer && br.buffer != dummy_buffer() &&\n"
+        "                    vb.size > mirror_bind_byte_limit() && br.avail >= vb.size)\n"
+        "                    g_vb_always_pool_mask |= bit;\n"
+        "                else g_vb_always_pool_mask &= static_cast<uint16_t>(~bit);\n",
+        "replay_classify_pool_bind",
+    )
+    text = replace_once(
+        text,
+        "            g_bound_vb[0] = {dummy, off, size, stride, 0, 0, true};",
+        "            g_bound_vb[0] = {dummy, off, size, stride, 0, 0, true};\n"
+        "            g_vb_always_pool_mask &= static_cast<uint16_t>(~1u);",
+        "replay_dummy_fallback",
+    )
+    text = replace_once(
+        text,
+        "        g_vb_dirty_mask = 0xFFFF;\n        g_mirror_stale = true;",
+        "        g_vb_dirty_mask |= static_cast<uint16_t>(~g_vb_always_pool_mask);\n"
+        "        g_mirror_stale = true;",
+        "vertex_invalidation_immediate",
+    )
+    text = replace_once(
+        text,
+        "    g_vb_dirty_mask = g_mirror_stale ? 0xFFFF : 0;",
+        "    g_vb_dirty_mask = g_mirror_stale ? static_cast<uint16_t>(~g_vb_always_pool_mask) : 0;",
+        "vertex_invalidation_next_draw",
+    )
+
+    write_changed(dst, text)
 
 
 def patch_gpu_pool(src: Path, dst: Path) -> None:
@@ -177,8 +250,59 @@ def patch_gpu_pool(src: Path, dst: Path) -> None:
         poll_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(tp1 - tp0).count();"""
     text = replace_once(text, take_old, take_new, "gpu_pool_take_timing")
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_text(text, encoding="utf-8")
+    text = replace_once(
+        text,
+        "BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {",
+        "uint64_t mirror_bind_byte_limit() { return kMaxBindPages * kPageBytes; }\n\n"
+        "BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {",
+        "pool_bind_byte_limit",
+    )
+    # The returned span owns the same imported guest memory as before. Entries in
+    # the pool's deque remain stable, and this cache lives and dies with the pool.
+    anchor = "    std::deque<PoolChunk> spans;"
+    text = replace_once(text, anchor, """    const PoolChunk* last_span = nullptr;
+    uint64_t last_span_off = 0, last_span_size = 0;
+    std::deque<PoolChunk> spans;""", "pool_span_cache")
+    text = replace_once(text, """        for (const PoolChunk& s : pg->spans) {
+            if (!s.failed && s.buffer && off >= s.off && off < s.off + s.size && size <= s.off + s.size - off) {
+                c = &s;
+                break;
+            }
+        }""", """        if (pg->last_span && pg->last_span_off == off && pg->last_span_size == size) {
+            c = pg->last_span;
+        } else {
+            for (const PoolChunk& s : pg->spans) {
+                if (!s.failed && s.buffer && off >= s.off && off < s.off + s.size && size <= s.off + s.size - off) {
+                    c = &s;
+                    pg->last_span = c;
+                    pg->last_span_off = off;
+                    pg->last_span_size = size;
+                    break;
+                }
+            }
+        }""", "pool_span_reuse")
+
+    # Only note_gpu_write publishes these page serials. A fully covered range
+    # stamped by the current submission already contains the required value.
+    text = replace_once(
+        text,
+        "    uint64_t cap_id = 0;",
+        "    uint64_t stamped_serial = 0, stamped_first = 0, stamped_last = 0;\n    uint64_t cap_id = 0;",
+        "pool_write_stamp_fields",
+    )
+    text = replace_once(
+        text,
+        "        for (uint64_t p = first; p <= last; ++p) m.gpu_wr[static_cast<size_t>(p)] = ser;",
+        """        if (!ser || ser != m.stamped_serial || first < m.stamped_first || last > m.stamped_last) {
+            std::fill_n(m.gpu_wr.begin() + static_cast<size_t>(first), static_cast<size_t>(last - first + 1), ser);
+            m.stamped_serial = ser;
+            m.stamped_first = first;
+            m.stamped_last = last;
+        }""",
+        "pool_gpu_write_stamp",
+    )
+
+    write_changed(dst, text)
 
 
 def patch_write_watch(src: Path, dst: Path) -> None:
@@ -233,8 +357,7 @@ def patch_write_watch(src: Path, dst: Path) -> None:
     static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 256)));"""
     text = replace_once(text, cp_gap_old, cp_gap_new, "ww_capture_poll_gap")
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_text(text, encoding="utf-8")
+    write_changed(dst, text)
 
 
 def main() -> int:
