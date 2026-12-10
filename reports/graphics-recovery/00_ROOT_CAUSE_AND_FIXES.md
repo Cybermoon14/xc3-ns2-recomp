@@ -1,5 +1,27 @@
 # Graphics recovery — root causes and fixes
 
+## R4.1 paused camera-near fade investigation (`experimental` Mod Nia classification)
+
+Owner gameplay testing of R4 (`4baf99fd523a66ffeac03742d29a9a6eb77926a2`, `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate`) confirmed fixed `1920x1080`, improved picture clarity, and good performance, but reported persistent intermittent flickering on `nia_blade_cosplay` with direct gameplay video (`C:\Users\User\Videos\Gravando 2026-12-10 133139.mp4`). The deep reverse-engineering investigation was paused here to prioritize the integrated NVIDIA DLSS/DLAA dependency manager; **no R4.1 runtime, shader, or `.wimdo` correction was implemented, no R4.1 build was created, and `nia_blade_cosplay` compatibility is classified as `experimental`.**
+
+### Confirmed R4.1 findings
+
+1. **R4 alignment is active in the staged mod cache:** All `79` Mod Nia VSs and `79` FSs (`160` files including `results.tsv` and `translation.json`) under `graphics-recovery-r4-candidate\sandbox\mods\game\shaders\by-mod\nia_blade_cosplay` already carry offline FMA alignment (`align_nvn1_vs_glpos_fma_order()` returns `chg=0` on all `79` VSs; all `79` compute `gl_Position.z` in `(y, x, z, w)` order matching `0698d556ff42e3f3` and `dd7552fe43e1c68d`, except 4 shadow/outline VSs `6326dd23`, `865fe1df`, `9d85d6a5`, `9fb0749b` using `vp_c3[33]`). Note also that disabling runtime alignment via `mod_vs_zprepass_align = 0` alone does not revert already-prealigned offline caches without reconversion or clean cache input.
+2. **Defect isolated to camera-near fade (outside fade renders cleanly):** Consecutive frames from `Gravando 2026-12-10 133139.mp4` show Mod Nia rendering solidly with zero holes outside the camera-near fade threshold. Inside camera-near fade (`t=25.80s`, `33.00–33.10s`, `132.00–133.92s`), 100% of Mod Nia (`hair`, `face`, `skin`, `torso`, `skirt`, `stockings`) exhibits an 8×8 Bayer screen-door pattern: killed pixels reveal the background (sand/Noah) behind her, whereas **surviving pixels are pitch black** (`trans_133/f_06.png`: 86.0–93.4% dark RGB) before snapping 100% back ~60 ms later (`f_07 -> f_08`). Vanilla Mio in the same fade zone (`beach_25_80.png`) renders dithered bright/grey rather than pitch black.
+3. **Kilmarris Highlands `12.0px` LOD fade-in (`t=107.50–109.00s`):** Secondary video observation shows a temporary `12.0px` host (`8.0` guest × `1.5`) ordered Bayer LOD fade-in band on a distant hillside immediately after fast travel, clearing cleanly by `t=109.25s`. This matches native XC3 ordered Bayer LOD cross-fade behavior rather than a permanent terrain artifact.
+4. **Trace, shader, `.wimdo`, and NSO correlation:**
+   - Verified `boot.log` `depth_func` IDs (`f2 = LESS`, `f3 = EQUAL`, `f4 = LEQUAL`) and parsed `NXSPACK1` (`shaders.preload.pack`, `30,776` entries). Confirmed `F2419` (non-fading Mod Nia) executes Z-prepass `dd7552fe43e1c68d + e66bea550a81c984` (`depth t1 w1 f2 LESS`) followed by Mod Nia G-buffer draws (`f3 EQUAL` and `f4 LEQUAL`), while `F2708 #285` runs `7d04920ae27583e0 + c87d3d60ea310af7` (`mask 0/0/0/0, depth t1 w1 f2 LESS`) reading `fp_t_tcb_A` and `fp_c4[0][0]` (`0.9804`) to Bayer-kill fragments.
+   - Inspected all `79` Mod Nia FSs: 11 `out_vars=0, OpKill=True` FSs (`09ab779ca6e9b59c`, `51177c54`, etc.) are `_speff_zpre` noise/dissolve shaders, not camera-near Bayer fade.
+   - Exact byte-for-byte diff of extracted Vanilla `ch03001010.wimdo` (`111,576` B from `bf3.ard`) vs Mod `ch03001010.wimdo` (`102,920` B) identified matching Material header counts (`130` mats, `88` techs, `2412` unk1, `1119` unk2, `103` blk5), with diffs in 9 shadow materials at `+0x68` (`0x1 -> 0x0`), 7 Technique words (`1 -> 0`), `blk4` (`+0x10: 0 -> 0x86c8`, `+0x7f8: 0x103 -> 0x03`, `+0x800: 0x143 -> 0x43`), `blk5` (`+0xa548`), and `Models` mesh count/flags (`274` vanilla vs `52` mod).
+   - NSO disassembly (`main`) mapped camera-near fade updater `0x0121d8f0` (updates alpha byte `[x8+0x44]>>24` via `0x01212dc0`, sets `[x19+0x54]` bits `2`/`4`) and draw paths (`0x0121c970`, `0x0121c9b0`, `0x0121cb90`, `0x0121d1a0`, `0x0121d340`) calling `cmd->vfunc_0xc0` (`0x011d7c60`), which writes `(r, g, b, fade_alpha)` floats to `[cmd+0x618..0x624]`.
+
+### Unresolved hypotheses and exact resumption point
+
+- **Unresolved question:** Why surviving Bayer pixels across all Mod Nia meshes render pitch black `(0,0,0)` specifically when `[x8+0x44] < 0xff` (camera-near fade), despite clean solid rendering outside fade and non-black dithered rendering on Vanilla Mio.
+- **Exact point to resume in future investigation:**
+  1. Finish scanning NSO consumers of `[cmd+0x618..0x624]` in `0x011e5000..0x01208000` (notably `0x011e7000..0x011ea000`), `0x011d9e10`, `0x0120f9e4..0x0120fb60`, `0x0121e760`, and `0x01228ca0` to trace how `fade_alpha` alters render state or fragment uniforms (`fp_c4`).
+  2. Inspect preserved `Documentation/Evidence/graphics-recovery` / `Temp/graphics-recovery-r3` logs or capture a single `Compare.cmd Trace` frame directly inside the camera-near fade pose (`[x8+0x44] < 0xff`) on Mod Nia vs Vanilla Nia to determine whether G-buffer color draws are skipped, Z-rejected against the camera-fade Z-prepass (`0698d556+c87d3d60`), or outputting `(0,0,0)` due to Switch 1 `.wimdo` Technique/`blk4`/shader differences.
+
 ## R4 Switch 1 NVN1 Z-prepass invariance, terrain audit and Spatial jitter
 
 ### Confirmed root cause — Nia custom outfit G-buffer breakup (`NVN1` vs `NVN2` FMA order)

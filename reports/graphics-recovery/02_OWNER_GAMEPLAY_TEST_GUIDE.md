@@ -1,5 +1,10 @@
 # Graphics recovery — owner gameplay checks
 
+## Current status (`experimental` Notice for `nia_blade_cosplay`)
+
+- The functional R4 build remains `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate\launcher\xc3-launcher.exe` (commit `4baf99fd523a66ffeac03742d29a9a6eb77926a2`). No R4.1 build was created.
+- **Mod status:** `nia_blade_cosplay` is classified as **experimental**. Outside camera-near fade, R4 renders it cleanly; inside camera-near fade distances, surviving 8×8 Bayer pixels currently turn pitch black/flicker. Investigation is paused at the `[cmd+0x618..0x624]` consumer scan and camera-near-fade draw capture so the integrated NVIDIA DLSS/DLAA dependency manager can be prioritized next.
+
 ## R4 owner checks (Nia & Mio Switch 1 mods, terrain capture)
 
 Open the [R4 launcher](<M:/Project Ouroboros/Builds/graphics-recovery-r4-candidate/launcher/xc3-launcher.exe>). Both general game mods start disabled, PS5 prompts are configured, fixed 1920×1080 is configured, and the isolated completed save is ready.
