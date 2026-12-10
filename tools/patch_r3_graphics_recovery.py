@@ -127,7 +127,29 @@ def patch_nvn_replay(src: str) -> str:
         return active;
     }"""
     src = replace_once(src, old_sync, new_sync)
-    return src
+
+    # SpoolSnap caches the actual VkSampler. Match every tuning input used by sampler_for().
+    begin = src.index("struct SpoolSnap {")
+    end = src.index("    VkSampler get_vk(", begin)
+    snap = src[begin:end]
+    snap = replace_once(snap, "    float bias = 1e9f;\n",
+                        "    float bias = 1e9f;\n    float upscale_bias = 0.0f;\n")
+    snap = replace_once(
+        snap,
+        '''        const int a = nxrt::gfx::tuning().anisotropy.load(std::memory_order_relaxed);
+        const float b = nxrt::gfx::tuning().lod_bias.load(std::memory_order_relaxed);
+        if (pool.get() == sp && version == v && aniso == a && bias == b) return;''',
+        '''        const auto& tuning = nxrt::gfx::tuning();
+        const int a = tuning.anisotropy.load(std::memory_order_relaxed);
+        const float b = tuning.lod_bias.load(std::memory_order_relaxed);
+        const float u = tuning.upscale_lod_bias.load(std::memory_order_relaxed);
+        const bool tuning_changed = aniso != a || bias != b || upscale_bias != u;
+        if (pool.get() == sp && version == v && !tuning_changed) return;''',
+    )
+    snap = replace_once(snap, "            if (aniso != a || bias != b) {", "            if (tuning_changed) {")
+    snap = replace_once(snap, "            bias = b;\n", "            bias = b;\n            upscale_bias = u;\n")
+    snap = replace_once(snap, "        bias = b;\n    }", "        bias = b;\n        upscale_bias = u;\n    }")
+    return src[:begin] + snap + src[end:]
 
 
 def patch_r4_program_binding(src: str) -> str:

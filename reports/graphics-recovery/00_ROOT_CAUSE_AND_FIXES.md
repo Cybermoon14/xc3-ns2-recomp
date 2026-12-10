@@ -1,5 +1,15 @@
 # Graphics recovery — root causes and fixes
 
+## R2 owner evidence and corrections
+
+The owner confirmed that vanilla Nia's original clothing renders correctly and that disabling the replacement eliminates its flicker. The replacement's outfit and textures appear, but fragments and edges intermittently break up. Spatial produced little visible improvement over TAAU. The owner reported satisfactory performance with the previous candidate.
+
+**Controller prompts.** Two saved runs detected a wired DualSense and logged the PS5-to-Nintendo fallback. The effective INI selected `ps5`, but the isolated sandbox contained only `mods/game`. The prompt resolver expects local `mods/controller-prompts/<profile>/<layout>/bf3.bin`. R2 stages locally converted PS5, PS4 and Xbox bundles for both face layouts, with the original Nintendo option and automatic device selection available in the unchanged controller runtime. The generated manifest records the pinned input digests and the existing converter's scope. Game mod activation uses a separate path.
+
+**Distance-dependent filtering.** The rendered input changed among 1920×1080, 1680×948 and 960×540 with a 1920×1080 swapchain. In the longer captured run the upscaler logged 37 mip-bias changes, nine of which selected 960×540. `sampler_for()` already includes `upscale_lod_bias` in its cache key, but the faster `SpoolSnap` returned an already resolved Vulkan sampler after the pool version, anisotropy and manual bias matched. It had no automatic bias key. The replay generator now includes that value on warm hits and pool updates, so a change clears stale handles and normal sampler lookup resolves the new value. This fixes coefficient propagation. It cannot establish the relative contributions of guest dynamic resolution, geometry LOD, motion blur, or the remaining temporal path to the observed image.
+
+**Nia flicker investigation.** The two R2 input logs contained neither the earlier unresolved SSBO warnings nor missing shader messages. Static SPIR-V inspection found fragment kills in 47 of 79 Nia fragment modules, including implicit-LOD sampling in 73 and explicit-LOD sampling in 22. No Nia fragment module declared a sample-mask built-in in the inspected modules. The runtime collects guest alpha-test and sample-mask state, and conventional nontrivial alpha testing has a warning, absent from the preserved sessions. That evidence leaves shader-internal discard, LOD and opacity inputs, and overlapping draw state open. It does not identify a faulty draw or justify altering fragment rejection, alpha-to-coverage, texture residency, or model assets. The R2 comparison adds an opt-in one-frame compact draw-state capture with occlusion sample counts for the owner to capture near and far. Terrain, delayed scenery, lighting and Husk particles remain open.
+
 The runtime fixes two defects confirmed by owner-session logs, pinned NXRT source and native cache tests. Visual acceptance of the new build is pending. The mitigation neither changes shader translation nor removes the R4 guard against partially linked programs.
 
 ## Base shaders disappeared from the preload pack

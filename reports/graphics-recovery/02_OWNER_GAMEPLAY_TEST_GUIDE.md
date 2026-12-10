@@ -1,5 +1,24 @@
 # Graphics recovery — owner gameplay checks
 
+## R2 quick checks
+
+Open `M:\Project Ouroboros\Builds\graphics-recovery-r2-candidate\launcher\xc3-launcher.exe`. Both game mods start disabled. The copied save and the selected PlayStation 5 profile are ready. Check F1 **Controls** after startup for **Active Prompt Profile: PlayStation 5** and the PlayStation glyphs. If testing **Automatic** or another profile, use **Apply & Save**, exit, and reopen the game. Confirm the same prompts with Nia enabled.
+
+1. Load the same manual save twice, first with both mods off and then with **only Nia** on. Use the same outfit slot, pose and location. Capture near and far views, then a slow camera pan. Record the overlay's **actual input** resolution and the moment of any shimmering, fragmentation or transparency.
+2. Keep both mods off and compare the old and new builds with the same camera path and actual input resolution. The R2 script accepts the original `A`, `B`, and `C` profiles and runs those prior comparison sandboxes. On the R2 build, `TAAU` and `Spatial` disable the automatic sampler bias in both cases for the matched comparison. Normal **Play** tests the corrected automatic sampler bias. Repeat terrain, traversal, lighting and Husk checks when practical.
+3. If Nia still flickers, capture one near or far diagnostic frame while only Nia is enabled. Choose a delay that puts the affected scene on screen. The delay starts with rendering, including the title screen. Record the exact pose and keep that run's `sandbox/boot.log`. Capture one control at the other camera distance if the first trace intersects the visible artifact.
+
+   ```powershell
+   $r2 = 'M:\Project Ouroboros\Builds\graphics-recovery-r2-candidate'
+   & "$r2\Compare.cmd" TAAU
+   & "$r2\Compare.cmd" Spatial
+   & "$r2\Compare.cmd" Trace 75
+   ```
+
+Run each command separately and close the game between profiles. `Trace 75` captures only one frame, with compact draw state and per-draw sample counts. Capture timing and bind state are local evidence. Use a normal run for FPS and keep logs private.
+
+## Original comparison reference
+
 Open `M:\Project Ouroboros\Builds\graphics-recovery-candidate\launcher\xc3-launcher.exe`. The launcher starts with both game mods disabled and an isolated copy of the completed save. Use **Play** for the fixed build. The comparison command runs only when you select a profile yourself.
 
 ## Run the comparison

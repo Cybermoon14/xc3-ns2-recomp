@@ -1,5 +1,14 @@
 # Graphics recovery — validation and performance
 
+## R2 — scoped verification
+
+- **Runtime SHA-256** `bd18bad97ae4abc8e76b231b53b6795455aa0862cae2d2811979a0d598401804`. Incremental Ninja configuration recompiled the replay and six generated host units, then linked using the same lifted game objects and pinned libraries. The WPF launcher, 30,776-module base pack, mod reflection fix and RELR table came from the verified checkpoint. R2 occupies about 515 MiB before use.
+- **Three sampler cases passed.** The harness exercised the generated replay's sampler snapshot with stand-in handles. It confirmed handle reuse at stable settings, reproduced the previous stale handle when only auto bias changed, verified refresh on successive bias transitions, and covered a partial pool revision concurrent with a bias change.
+- **Five native prompt cases passed** against real isolated bundles and read-only archive inputs. PS5 with PC and Nintendo face layouts and PS4 each mounted 12 base and two DLC04 records. Xbox mounted three base and one DLC04 record. Nintendo used original artwork. The fixture used explicit profile selection with both game mods disabled. Wired DualSense detection is confirmed by the owner's existing logs, while live post-restart display of the converted artwork remains to be checked.
+- **Two delivery checks passed.** The R2 receipt reported ready and the comparison help path returned normally without starting a profile. The restored base pack and prior runtime hashes were confirmed. In total, 10 scoped cases ran within the 12-case limit. No game or full suite was run for this increment.
+- **Performance and visual status.** The previous owner run performed satisfactorily. The dynamic input dimensions varied within that run, and the new runtime has no measured gameplay FPS or visual result yet. Compare equal input sizes, settings and scene positions. The trace mode records a single diagnostic frame with occlusion queries, which can affect timing. Use a normal run for FPS.
+- **Conversion scope.** The existing converter produced 12 bundle files and a manifest, preparing 32 of 50 archive/profile entries. The other 18 entries are PlayStation tutorial layouts that the existing converter marks as requiring reconstruction. R2 restores the known prompt atlas coverage. Private build and fixture evidence is under `Documentation/Evidence/graphics-recovery/r2`.
+
 ## Build and packaging
 
 | Item | Verified result |
