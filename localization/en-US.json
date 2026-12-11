@@ -539,5 +539,15 @@
   "nxrt / boot ini: %s": "nxrt / boot ini: %s",
   "overlap(s)": "overlap(s)",
   "verified": "verified",
-  "windowed": "Windowed"
+  "windowed": "Windowed",
+  "A new update is available": "A new update is available",
+  "Project Ouroboros {0} is ready.": "Project Ouroboros {0} is ready.",
+  "Update to get the latest fixes and improvements.": "Update to get the latest fixes and improvements.",
+  "Update Now": "Update Now",
+  "Later": "Later",
+  "View Release Notes": "View Release Notes",
+  "New": "New",
+  "Automatically check for updates?": "Automatically check for updates?",
+  "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.",
+  "Not now": "Not now"
 }

@@ -157,7 +157,7 @@
   "Eliminates camera stick drift (default: 10%).": "カメラスティックのドリフトを抑えます（既定値：10%）。",
   "Eliminates movement stick drift (default: 10%).": "移動スティックのドリフトを抑えます（既定値：10%）。",
   "Eliminates unnecessary full pipeline barriers between render passes. Requires restart.": "レンダーパス間の不要なパイプラインバリアを省きます。再起動が必要です。",
-  "Enable": "有効化",
+  "Enable": "有効にする",
   "Enabled": "有効",
   "Enables VSync (FIFO) to eliminate tearing. Off uses immediate/mailbox with the frame limiter.": "ティアリングを防ぐ VSync（FIFO）を有効にします。オフでは immediate または mailbox とフレーム制限を使います。",
   "Enables or disables DualSense/gamepad vibration via SDL3.": "SDL3 経由で DualSense などの振動を切り替えます。",
@@ -539,5 +539,15 @@
   "nxrt / boot ini: %s": "nxrt / 起動用 INI：%s",
   "overlap(s)": "件の重複",
   "verified": "検証済み",
-  "windowed": "ウィンドウ"
+  "windowed": "ウィンドウ",
+  "A new update is available": "新しいアップデートが利用可能です",
+  "Project Ouroboros {0} is ready.": "Project Ouroboros {0} の準備ができました。",
+  "Update to get the latest fixes and improvements.": "最新の修正と改善を適用するにはアップデートしてください。",
+  "Update Now": "今すぐ更新",
+  "Later": "後で",
+  "View Release Notes": "リリースノートを見る",
+  "New": "新着",
+  "Automatically check for updates?": "アップデートを自動確認しますか？",
+  "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "新バージョンや互換性修正、改善の通知を受け取れます。アップデートは許可なしにダウンロード・インストールされません。",
+  "Not now": "今はしない"
 }

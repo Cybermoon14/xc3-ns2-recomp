@@ -40,21 +40,28 @@ internal static class QolWorker
         return false;
     }
 
-    internal static async Task<JsonElement> Run(string command, Action<JsonElement>? progress = null, params string[] args)
+    internal static async Task<JsonElement> RunWithCancellation(string command, Action<JsonElement>? progress, CancellationToken cancellationToken, params string[] args)
     {
         using var process = Start(false, command, args) ?? throw new IOException("Cannot start updater worker.");
-        var errors = process.StandardError.ReadToEndAsync();
+        using var reg = cancellationToken.Register(() =>
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+        });
+        var errors = process.StandardError.ReadToEndAsync(cancellationToken);
         JsonElement? result = null;
-        while (await process.StandardOutput.ReadLineAsync() is { } line)
+        while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
         {
             using var doc = JsonDocument.Parse(line);
             if (doc.RootElement.TryGetProperty("progress", out _)) progress?.Invoke(doc.RootElement);
             else result = doc.RootElement.Clone();
         }
-        await process.WaitForExitAsync();
+        await process.WaitForExitAsync(cancellationToken);
         await errors;
         return result ?? throw new IOException("The updater worker returned no result.");
     }
+
+    internal static Task<JsonElement> Run(string command, Action<JsonElement>? progress = null, params string[] args)
+        => RunWithCancellation(command, progress, CancellationToken.None, args);
 
     internal static JsonElement ReadJournal()
     {
@@ -87,10 +94,20 @@ public partial class MainWindow
     private string updateCode = "";
     private string lastUpdateCheck = "";
     private bool autoCheckUpdates, startingAfterUpdate;
+    private bool? autoCheckUpdatesExplicit;
+    private bool? autoCheckPromptDismissed;
+    private string dismissedUpdateTag = "";
+    private string dismissedUpdateAt = "";
+    private string sessionDismissedUpdateTag = "";
+    private bool showLegacyAutoCheckInvite;
+    private bool lastCheckWasAutomatic;
+    private Task? activeUpdateCheckTask;
+    private CancellationTokenSource? updateCheckCts;
     private bool updateBusy, steamBusy;
     private string? cancelUpdatePath;
     private double updateProgress;
     private string updatePhase = "";
+    private static readonly TimeSpan UpdateDismissCooldown = TimeSpan.FromHours(24);
 
     private static readonly IReadOnlyDictionary<string, string> QolMessages = new Dictionary<string, string>
     {
@@ -135,7 +152,92 @@ public partial class MainWindow
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("launcher_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.2.1-preview" : "0.2.1-preview";
+            ? version.GetString() ?? "0.2.2-preview" : "0.2.2-preview";
+    }
+
+    private void InitializeUpdatePreferences(LauncherState? state)
+    {
+        lastUpdateCheck = state?.LastUpdateCheck ?? "";
+        dismissedUpdateTag = state?.DismissedUpdateTag ?? "";
+        dismissedUpdateAt = state?.DismissedUpdateAt ?? "";
+        if (state is null)
+        {
+            // Fresh installation: automatic update checking enabled by default.
+            autoCheckUpdates = true;
+            autoCheckUpdatesExplicit = true;
+            autoCheckPromptDismissed = true;
+            showLegacyAutoCheckInvite = false;
+            return;
+        }
+        if (state.AutoCheckUpdates)
+        {
+            autoCheckUpdates = true;
+            autoCheckUpdatesExplicit = true;
+            autoCheckPromptDismissed = true;
+            showLegacyAutoCheckInvite = false;
+            return;
+        }
+        if (state.AutoCheckUpdatesExplicit == true)
+        {
+            // User explicitly disabled automatic update checking; preserve preference.
+            autoCheckUpdates = false;
+            autoCheckUpdatesExplicit = true;
+            autoCheckPromptDismissed = true;
+            showLegacyAutoCheckInvite = false;
+            return;
+        }
+        // Legacy state with AutoCheckUpdates=false and unknown provenance: do not override silently.
+        autoCheckUpdates = false;
+        autoCheckUpdatesExplicit = state.AutoCheckUpdatesExplicit;
+        autoCheckPromptDismissed = state.AutoCheckPromptDismissed;
+        showLegacyAutoCheckInvite = state.AutoCheckPromptDismissed != true;
+    }
+
+    private bool HasAvailableUpdate =>
+        updateCode is "available" or "signing_unavailable" or "unsigned_release" or "runtime_migration_required" or "incompatible_update"
+        && !string.IsNullOrEmpty(QolWorker.Text(updateInfo, "tag"));
+
+    private bool IsHomeUpdateBannerDismissed(string tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return true;
+        if (string.Equals(sessionDismissedUpdateTag, tag, StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(dismissedUpdateTag, tag, StringComparison.OrdinalIgnoreCase)
+            && DateTimeOffset.TryParse(dismissedUpdateAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dismissedAt)
+            && DateTimeOffset.UtcNow - dismissedAt < UpdateDismissCooldown)
+            return true;
+        return false;
+    }
+
+    private void DismissHomeUpdateBanner(string tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return;
+        sessionDismissedUpdateTag = tag;
+        dismissedUpdateTag = tag;
+        dismissedUpdateAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        Store();
+        Build();
+    }
+
+    private static string ExtractReleaseSummary(string notes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return "";
+        foreach (var raw in notes.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#') || line.StartsWith("---") || line.StartsWith('>'))
+                continue;
+            if (line.StartsWith("- ") || line.StartsWith("* "))
+                line = line[2..].Trim();
+            line = line.Replace("**", "").Replace("`", "");
+            if (line.Length >= 16)
+                return line.Length > 180 ? line[..177] + "…" : line;
+        }
+        return "";
+    }
+
+    private void CancelBackgroundUpdateCheck()
+    {
+        try { updateCheckCts?.Cancel(); } catch { }
     }
 
     private TextBlock QolText(string text) => new()
@@ -144,29 +246,69 @@ public partial class MainWindow
         Margin = new Thickness(0, 0, 0, 9)
     };
 
-    private async Task CheckUpdates()
+    private async Task CheckUpdates(bool automatic = false)
     {
+        if (activeUpdateCheckTask is { IsCompleted: false } running)
+        {
+            if (!automatic) lastCheckWasAutomatic = false;
+            await running;
+            return;
+        }
         if (updateBusy) return;
-        updateBusy = true;
-        if (current == "Updates") Build();
+        lastCheckWasAutomatic = automatic;
+        activeUpdateCheckTask = RunUpdateCheckCoreAsync(automatic);
         try
         {
-            updateInfo = await QolWorker.Run("check");
-            updateCode = QolWorker.Text(updateInfo, "code");
-            if (updateCode is "available" or "up_to_date" or "no_release" or "signing_unavailable" or "unsigned_release")
+            await activeUpdateCheckTask;
+        }
+        finally
+        {
+            if (activeUpdateCheckTask is { IsCompleted: true })
+                activeUpdateCheckTask = null;
+        }
+    }
+
+    private async Task RunUpdateCheckCoreAsync(bool automatic)
+    {
+        updateBusy = true;
+        if (!automatic && current == "Updates") Build();
+        updateCheckCts?.Dispose();
+        updateCheckCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        try
+        {
+            var result = await QolWorker.RunWithCancellation("check", null, updateCheckCts.Token);
+            var code = QolWorker.Text(result, "code");
+            bool isTransientFailure = code is "offline" or "api_error" or "rate_limited" or "operation_failed" or "";
+            if (lastCheckWasAutomatic && isTransientFailure)
+            {
+                if (string.IsNullOrEmpty(updateCode))
+                    updateCode = "";
+                return;
+            }
+            updateInfo = result;
+            updateCode = code;
+            if (updateCode is "available" or "up_to_date" or "no_release" or "signing_unavailable" or "unsigned_release" or "runtime_migration_required")
             {
                 lastUpdateCheck = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
                 Store();
             }
         }
+        catch (OperationCanceledException)
+        {
+            if (!lastCheckWasAutomatic) updateCode = "offline";
+        }
         catch (Exception e) when (e is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
         {
-            updateCode = "operation_failed";
+            if (!lastCheckWasAutomatic) updateCode = "operation_failed";
         }
         finally
         {
             updateBusy = false;
-            if (current is "Home" or "Updates" or "Diagnostics") Build();
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+            {
+                if (current is "Home" or "Updates" or "Diagnostics" || HasAvailableUpdate)
+                    Build();
+            }
         }
     }
 
@@ -189,7 +331,14 @@ public partial class MainWindow
             Content = T("Check for updates at startup"), IsChecked = autoCheckUpdates,
             Foreground = ResBrush("TextPrimaryBrush"), Margin = new Thickness(0, 0, 0, 12)
         };
-        automatic.Click += (_, _) => { autoCheckUpdates = automatic.IsChecked == true; Store(); };
+        automatic.Click += (_, _) =>
+        {
+            autoCheckUpdates = automatic.IsChecked == true;
+            autoCheckUpdatesExplicit = true;
+            autoCheckPromptDismissed = true;
+            showLegacyAutoCheckInvite = false;
+            Store();
+        };
         card.Children.Add(automatic);
         if (updateCode != "") card.Children.Add(QolText(QolMessage(updateCode)));
         if (updateInfo.ValueKind == JsonValueKind.Object && updateInfo.TryGetProperty("full_size", out var fullSize)
@@ -319,10 +468,68 @@ public partial class MainWindow
 
     private void AddHomeIntegrations()
     {
-        if (updateCode is "available" or "signing_unavailable" or "unsigned_release")
+        if (HasAvailableUpdate)
         {
-            var update = CardSection(Page, T("An update is available."), iconPath: Icons.Refresh);
-            update.Children.Add(ActionButton(T("Updates"), () => Go("Updates")));
+            var tag = QolWorker.Text(updateInfo, "tag");
+            if (!IsHomeUpdateBannerDismissed(tag))
+            {
+                var summary = ExtractReleaseSummary(QolWorker.Text(updateInfo, "notes"));
+                var card = CardSection(Page, T("A new update is available"), iconPath: Icons.Refresh, elevated: true);
+                card.Children.Add(new TextBlock
+                {
+                    Text = string.Format(CultureInfo.CurrentCulture, T("Project Ouroboros {0} is ready."), tag)
+                           + $"  ·  {T("Current version")}: v{CurrentPackageVersion()}",
+                    FontSize = 14, FontWeight = FontWeights.SemiBold,
+                    Foreground = ResBrush("CrimsonHoverBrush"), TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+                card.Children.Add(new TextBlock
+                {
+                    Text = string.IsNullOrEmpty(summary)
+                        ? T("Update to get the latest fixes and improvements.")
+                        : summary,
+                    FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"),
+                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
+                });
+                var updateActions = new WrapPanel();
+                updateActions.Children.Add(ActionButton(T("Update Now"), () => Go("Updates"), "HeroPlayButtonStyle", Icons.Refresh));
+                updateActions.Children.Add(ActionButton(T("Later"), () => DismissHomeUpdateBanner(tag), "GhostButtonStyle"));
+                var releaseUrl = $"https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/{Uri.EscapeDataString(tag)}";
+                updateActions.Children.Add(ActionButton(T("View Release Notes"), () =>
+                    Process.Start(new ProcessStartInfo(releaseUrl) { UseShellExecute = true }), "GhostButtonStyle"));
+                card.Children.Add(updateActions);
+            }
+        }
+        else if (showLegacyAutoCheckInvite)
+        {
+            var invite = CardSection(Page, T("Automatically check for updates?"), iconPath: Icons.Refresh, elevated: false);
+            invite.Children.Add(new TextBlock
+            {
+                Text = T("Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission."),
+                FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
+            });
+            var inviteActions = new WrapPanel();
+            inviteActions.Children.Add(ActionButton(T("Enable"), async () =>
+            {
+                autoCheckUpdates = true;
+                autoCheckUpdatesExplicit = true;
+                autoCheckPromptDismissed = true;
+                showLegacyAutoCheckInvite = false;
+                Store();
+                Build();
+                await CheckUpdates(automatic: true);
+            }, "HeroPlayButtonStyle", Icons.Refresh));
+            inviteActions.Children.Add(ActionButton(T("Not now"), () =>
+            {
+                autoCheckUpdates = false;
+                autoCheckUpdatesExplicit = true;
+                autoCheckPromptDismissed = true;
+                showLegacyAutoCheckInvite = false;
+                Store();
+                Build();
+            }, "GhostButtonStyle"));
+            invite.Children.Add(inviteActions);
         }
         var area = CardSection(Page, T("Steam shortcut"));
         var actions = new WrapPanel();
@@ -448,6 +655,43 @@ public partial class MainWindow
                 };
                 Clipboard.SetText(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
             }));
+        }
+    }
+
+    private async Task CaptureUpdatePreview(string modeOrJson, string outPng)
+    {
+        try
+        {
+            if (string.Equals(modeOrJson, "invite", StringComparison.OrdinalIgnoreCase))
+            {
+                updateCode = "";
+                updateInfo = default;
+                showLegacyAutoCheckInvite = true;
+            }
+            else if (File.Exists(modeOrJson))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(modeOrJson));
+                updateInfo = doc.RootElement.Clone();
+                updateCode = QolWorker.Text(updateInfo, "code", "available");
+                showLegacyAutoCheckInvite = false;
+            }
+            Go("Home");
+            await Task.Delay(350);
+            UpdateLayout();
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            int pxW = Math.Max(1, (int)Math.Round(ActualWidth * dpi.DpiScaleX));
+            int pxH = Math.Max(1, (int)Math.Round(ActualHeight * dpi.DpiScaleY));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pxW, pxH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, System.Windows.Media.PixelFormats.Pbgra32);
+            rtb.Render(this);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPng))!);
+            using var fs = File.Create(outPng);
+            enc.Save(fs);
+        }
+        finally
+        {
+            Close();
         }
     }
 }

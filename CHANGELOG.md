@@ -2,6 +2,13 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.2.2-preview] — Smart Updater & Update Notifications
+
+- **Automatic update checking enabled by default for new installations:** Runs asynchronously after launcher startup (`DispatcherPriority.ApplicationIdle`), deduplicates concurrent checks, cancels cleanly on close, and stays quiet on transient offline/network errors.
+- **Safe preference migration for existing users:** Preserves explicit enabled/disabled preferences; displays a one-time, non-intrusive invitation on Home (*"Automatically check for updates?"* with **Enable** / **Not now**) when legacy `AutoCheckUpdates = false` provenance cannot be distinguished.
+- **Home screen update notification & Updates navigation badge:** Displays an integrated, localized update availability card on Home with dynamic version info, release summary, **Update Now**, **Later** (session + 24 h cooldown per tag), and **View Release Notes**, paired with a discreet **New** badge on the **Updates** navigation item.
+- **Preserved Smart Updater security & incremental delivery:** All updates continue through the signed RSA-3072 manifest, SHA-256 verification, transactional copy-before-replace, and rollback workflow.
+
 ## [0.2.1-preview] — Installation Compatibility Hotfix
 
 - **NASM / dav1d Unicode & long-path compatibility (Issue #9 / BUG-007):** Added a native Win32 UTF-16LE (`wmain`) NASM compatibility shim (`launcher/nasm_compat.py`, `tools/nasm_unicode_shim.cpp`) that activates automatically when launcher, toolchain, or installation paths contain non-ASCII Unicode characters (such as `U+2013` EN DASH, accented characters, or CJK) or long paths, while preserving full `dav1d` x86-64 AVX-512/AVX2/SSE assembly optimizations (`NXRT_DAV1D_ASM=1`).

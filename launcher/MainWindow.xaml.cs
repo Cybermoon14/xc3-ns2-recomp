@@ -22,6 +22,14 @@ public sealed record LauncherState(string Folder, string? UiLanguage = null, Dat
     int? Language = null)
 {
     public bool AutoCheckUpdates { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoCheckUpdatesExplicit { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoCheckPromptDismissed { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DismissedUpdateTag { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DismissedUpdateAt { get; init; }
     public string? LastUpdateCheck { get; init; }
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalPreferences { get; init; }
@@ -153,8 +161,7 @@ public partial class MainWindow : Window
         destination = string.IsNullOrWhiteSpace(folder) ? paths.Root : folder;
         language.Select(state?.UiLanguage ?? Locale.FromLegacyIndex(state?.Language));
         lastPlayed = state?.LastPlayed;
-        autoCheckUpdates = state?.AutoCheckUpdates ?? false;
-        lastUpdateCheck = state?.LastUpdateCheck ?? "";
+        InitializeUpdatePreferences(state);
         additionalPreferences = state?.AdditionalPreferences;
 
         SourceInitialized += (_, _) => ApplyNativeDarkChrome();
@@ -173,16 +180,21 @@ public partial class MainWindow : Window
         Build();
         Closing += (_, e) =>
         {
+            CancelBackgroundUpdateCheck();
             if (operation != null) { operation.Cancel(); e.Cancel = true; }
             if (cancelUpdatePath != null) { CancelUpdate(); e.Cancel = true; }
         };
         if (autoCheckUpdates && !languageCheck && flags.Length == 1)
-            ContentRendered += async (_, _) => await CheckUpdates();
+            ContentRendered += (_, _) => _ = Dispatcher.InvokeAsync(
+                async () => await CheckUpdates(automatic: true),
+                DispatcherPriority.ApplicationIdle);
 
         if (languageCheck)
             ContentRendered += async (_, _) => await CheckLanguage(flags[3], flags[4]);
         if (flags.Length == 3 && flags[1] == "--qa-capture")
             ContentRendered += async (_, _) => await CaptureAllPages(flags[2]);
+        if (flags.Length == 4 && flags[1] == "--qa-update-preview")
+            ContentRendered += async (_, _) => await CaptureUpdatePreview(flags[2], flags[3]);
         if (flags.Length == 2 && flags[1] == "--qa-play")
             ContentRendered += (_, _) => Play();
     }
@@ -669,6 +681,24 @@ public partial class MainWindow : Window
                 Foreground = isActive ? ResBrush("TextPrimaryBrush") : ResBrush("TextSecondaryBrush"),
                 FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Medium
             });
+            if (name == "Updates" && HasAvailableUpdate)
+            {
+                row.Children.Add(new Border
+                {
+                    Background = ResBrush("CrimsonPrimaryBrush"),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = T("New"),
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Brushes.White
+                    }
+                });
+            }
 
             var btn = new Button
             {
@@ -730,6 +760,10 @@ public partial class MainWindow : Window
             RuntimeConfig.AtomicText(statePath, JsonSerializer.Serialize(new LauncherState(folder, language.Code, lastPlayed)
             {
                 AutoCheckUpdates = autoCheckUpdates,
+                AutoCheckUpdatesExplicit = autoCheckUpdatesExplicit,
+                AutoCheckPromptDismissed = autoCheckPromptDismissed,
+                DismissedUpdateTag = string.IsNullOrEmpty(dismissedUpdateTag) ? null : dismissedUpdateTag,
+                DismissedUpdateAt = string.IsNullOrEmpty(dismissedUpdateAt) ? null : dismissedUpdateAt,
                 LastUpdateCheck = lastUpdateCheck,
                 AdditionalPreferences = additionalPreferences
             }));

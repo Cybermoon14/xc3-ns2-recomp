@@ -539,5 +539,15 @@
   "nxrt / boot ini: %s": "INI do nxrt / boot: %s",
   "overlap(s)": "sobreposição(ões)",
   "verified": "verificado",
-  "windowed": "Janela"
+  "windowed": "Janela",
+  "A new update is available": "Uma nova atualização está disponível",
+  "Project Ouroboros {0} is ready.": "Project Ouroboros {0} está pronto.",
+  "Update to get the latest fixes and improvements.": "Atualize para receber as correções e melhorias mais recentes.",
+  "Update Now": "Atualizar agora",
+  "Later": "Depois",
+  "View Release Notes": "Ver notas da versão",
+  "New": "Novo",
+  "Automatically check for updates?": "Verificar atualizações automaticamente?",
+  "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "Fique por dentro de novas versões, correções de compatibilidade e melhorias. As atualizações só serão baixadas e instaladas com a sua permissão.",
+  "Not now": "Agora não"
 }
