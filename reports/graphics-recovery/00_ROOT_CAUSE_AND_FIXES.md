@@ -2,7 +2,7 @@
 
 ## R4.1 paused camera-near fade investigation (`experimental` Mod Nia classification)
 
-Owner gameplay testing of R4 (`4baf99fd523a66ffeac03742d29a9a6eb77926a2`, `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate`) confirmed fixed `1920x1080`, improved picture clarity, and good performance, but reported persistent intermittent flickering on `nia_blade_cosplay` with direct gameplay video (`C:\Users\User\Videos\Gravando 2026-12-10 133139.mp4`). The deep reverse-engineering investigation was paused here to prioritize the integrated NVIDIA DLSS/DLAA dependency manager; **no R4.1 runtime, shader, or `.wimdo` correction was implemented, no R4.1 build was created, and `nia_blade_cosplay` compatibility is classified as `experimental`.**
+Owner gameplay testing of R4 (`4baf99fd523a66ffeac03742d29a9a6eb77926a2`, `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate`) confirmed fixed `1920x1080`, improved picture clarity, and good performance, but reported persistent intermittent flickering on `nia_blade_cosplay` with direct gameplay video (`<user-videos>\Gravando 2026-12-10 133139.mp4`). The deep reverse-engineering investigation was paused here to prioritize the integrated NVIDIA DLSS/DLAA dependency manager; **no R4.1 runtime, shader, or `.wimdo` correction was implemented, no R4.1 build was created, and `nia_blade_cosplay` compatibility is classified as `experimental`.**
 
 ### Confirmed R4.1 findings
 

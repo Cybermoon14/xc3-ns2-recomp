@@ -28,7 +28,7 @@ XC3 v3.0.0 distributes its RomFS across **five indexed archive pairs** plus loos
 
 ## 2. Reference Community Mod Archives
 
-Both locally supplied archives (`C:\Users\User\Downloads\`) were verified read-only:
+Both locally supplied archives (`<user-downloads>\`) were verified read-only:
 
 ### Test Case A — Nia Blade Cosplay
 - **Archive:** `nia_blade_cosplay.zip`

@@ -340,8 +340,8 @@ class ModManagerWorkflowTests(unittest.TestCase):
 
 
 class RealReferenceArchivesTests(unittest.TestCase):
-    NIA_ZIP = Path(r"C:\Users\User\Downloads\nia_blade_cosplay.zip")
-    MIO_ZIP = Path(r"C:\Users\User\Downloads\mio_nia_blade_outfit_uncensored.zip")
+    NIA_ZIP = Path.home() / "Downloads" / "nia_blade_cosplay.zip"
+    MIO_ZIP = Path.home() / "Downloads" / "mio_nia_blade_outfit_uncensored.zip"
     NOVA_MARKER = Path(r"M:\Nova pasta\ouroboros-install.json")
 
     @unittest.skipUnless(

@@ -15,7 +15,7 @@ The existing F10 panel continues to show measured scene input, output and effect
 | Preserved R4 candidate & commit | `4baf99fd523a66ffeac03742d29a9a6eb77926a2` / `M:\Project Ouroboros\Builds\graphics-recovery-r4-candidate` (`xc3.exe` SHA-256 `c7ede3a0e870600a2eb85bf5b56bca0c9ecb77e6f6637bb921a44976f41ac4f3`) |
 | R4.1 build / code fix status | **None** — no runtime, shader, or `.wimdo` fix implemented; no experimental R4.1 build created |
 | Nia custom outfit classification | **`experimental`** (renders cleanly outside camera-near fade in R4 owner testing; black 8×8 Bayer screen-door pattern persists inside camera-near fade) |
-| Owner R4 gameplay feedback | Fixed `1920×1080` verified, graphics clarity improved, performance satisfactory; persistent Mod Nia flicker captured in `C:\Users\User\Videos\Gravando 2026-12-10 133139.mp4` |
+| Owner R4 gameplay feedback | Fixed `1920×1080` verified, graphics clarity improved, performance satisfactory; persistent Mod Nia flicker captured in `<user-videos>\Gravando 2026-12-10 133139.mp4` |
 | Targeted verification budget | No new verification test runs executed during this paused read-only video/trace/NSO investigation; existing R4 5/5 checks remain valid for `4baf99f` |
 
 ### Investigation summary before pause

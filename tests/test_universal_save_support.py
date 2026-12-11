@@ -273,7 +273,7 @@ class SaveLayoutAndMigrationWorkflowTests(unittest.TestCase):
 
 
 class RealReferenceSaveArchivesTests(unittest.TestCase):
-    ZIP_SAVE = Path(r"C:\Users\User\Downloads\100% XBC3 Save (V1.3.0 03-10-23).zip")
+    ZIP_SAVE = Path.home() / "Downloads" / "100% XBC3 Save (V1.3.0 03-10-23).zip"
     RAR_SAVE = Path(r"M:\Project Ouroboros\Builds\mod-support-candidate\sandbox\save.rar")
 
     @unittest.skipUnless(ZIP_SAVE.is_file(), "Reference v1.3.0 ZIP save not available locally")

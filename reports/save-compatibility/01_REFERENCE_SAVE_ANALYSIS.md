@@ -11,7 +11,7 @@ Both user-supplied archives remain completely unmodified on disk with verified d
 
 | Archive | Location | Size (Bytes) | SHA-256 |
 |---|---|---:|---|
-| `100% XBC3 Save (V1.3.0 03-10-23).zip` | `C:\Users\User\Downloads\100% XBC3 Save (V1.3.0 03-10-23).zip` | `1,337,694` | `323678019a8e282c46b7f54106a121bb2d64e941cc72d81b9e6b6d2ad1c68e05` |
+| `100% XBC3 Save (V1.3.0 03-10-23).zip` | `<user-downloads>\100% XBC3 Save (V1.3.0 03-10-23).zip` | `1,337,694` | `323678019a8e282c46b7f54106a121bb2d64e941cc72d81b9e6b6d2ad1c68e05` |
 | `save.rar` | `M:\Project Ouroboros\Builds\mod-support-candidate\sandbox\save.rar` | `323,885` | `35542bfc49bc972890ee10b77fc0d69a792909d729c696b27cb364bc83c0df57` |
 
 ### Archive A — `100% XBC3 Save (V1.3.0 03-10-23).zip`

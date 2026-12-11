@@ -21,7 +21,7 @@ The completed Switch 1 `v1.3.0` / DLC Wave 3 save (`100% XBC3 Save (V1.3.0 03-10
   - `#2` `nia_blade_cosplay` (`bf3`, `158/158` NVN1 SPIR-V)
   - Merged mod shader cache: `189` unique SPIR-V modules (`mods/game/shaders/spirv`)
 - **Preserved Original Archives (Unmodified):**
-  - `C:\Users\User\Downloads\100% XBC3 Save (V1.3.0 03-10-23).zip` (SHA-256 `323678019a8e282c46b7f54106a121bb2d64e941cc72d81b9e6b6d2ad1c68e05`)
+  - `<user-downloads>\100% XBC3 Save (V1.3.0 03-10-23).zip` (SHA-256 `323678019a8e282c46b7f54106a121bb2d64e941cc72d81b9e6b6d2ad1c68e05`)
   - `M:\Project Ouroboros\Builds\mod-support-candidate\sandbox\save.rar` (SHA-256 `35542bfc49bc972890ee10b77fc0d69a792909d729c696b27cb364bc83c0df57`; prior loose root files archived under `sandbox\save-backups\prior-loose-root-v4`)
 
 ---
