@@ -210,6 +210,7 @@ public partial class MainWindow
     {
         var marker = Installed();
         var tel = ReadBootTelemetry();
+        AddHomeUpdateBanner();
 
         // Cinematic obsidian hero showcase with restrained crimson & Ouroboros blue dual illumination
         var heroGrid = new Grid { ClipToBounds = true };

@@ -466,7 +466,7 @@ public partial class MainWindow
         };
     }
 
-    private void AddHomeIntegrations()
+    private void AddHomeUpdateBanner()
     {
         if (HasAvailableUpdate)
         {
@@ -489,7 +489,7 @@ public partial class MainWindow
                         ? T("Update to get the latest fixes and improvements.")
                         : summary,
                     FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"),
-                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
+                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
                 });
                 var updateActions = new WrapPanel();
                 updateActions.Children.Add(ActionButton(T("Update Now"), () => Go("Updates"), "HeroPlayButtonStyle", Icons.Refresh));
@@ -507,7 +507,7 @@ public partial class MainWindow
             {
                 Text = T("Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission."),
                 FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"),
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
             });
             var inviteActions = new WrapPanel();
             inviteActions.Children.Add(ActionButton(T("Enable"), async () =>
@@ -531,6 +531,10 @@ public partial class MainWindow
             }, "GhostButtonStyle"));
             invite.Children.Add(inviteActions);
         }
+    }
+
+    private void AddHomeIntegrations()
+    {
         var area = CardSection(Page, T("Steam shortcut"));
         var actions = new WrapPanel();
         var add = ActionButton(T("Add to Steam"), async () => await FindSteamAccounts(), null, Icons.Folder);
