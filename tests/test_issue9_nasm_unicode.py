@@ -48,6 +48,10 @@ class TestNasmUnicodeCompat(unittest.TestCase):
         self.assertIn("NXRT_NASM:FILEPATH=", ps_text)
         self.assertIn("-ExpectedNasm", ps_text)
 
+    def test_embedded_shim_matches_tools_cpp_source(self):
+        disk = (ROOT / "tools" / "nasm_unicode_shim.cpp").read_text(encoding="utf-8")
+        self.assertEqual(nasm_compat.EMBEDDED_SHIM_SOURCE, disk)
+
 
 if __name__ == "__main__":
     unittest.main()

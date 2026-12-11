@@ -600,7 +600,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     runtime_sources = sorted(path for path in (source_root/"runtime").rglob("*") if path.is_file())
     runtime_sources += sorted((source_root/"localization").glob("*.json"))
     runtime_sources += [source_root/"launcher/build_native.ps1", source_root/"launcher/nasm_compat.py",
-                        source_root/"tools/nasm_unicode_shim.cpp", source_root/"tools/make_ui_catalog.py",
+                        source_root/"tools/make_ui_catalog.py",
                         source_root/"tools/prepare_m6_deps.ps1", source_root/"tools/r6_bc7_bridge.cpp",
                         source_root/"tools/lift_sdk_extra_entries.py",
                         source_root/"resources/windows/xc3.rc", source_root/"assets/branding/ouroboros.ico"]

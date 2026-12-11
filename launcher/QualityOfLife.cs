@@ -135,7 +135,7 @@ public partial class MainWindow
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("launcher_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.2.0-preview" : "0.2.0-preview";
+            ? version.GetString() ?? "0.2.1-preview" : "0.2.1-preview";
     }
 
     private TextBlock QolText(string text) => new()

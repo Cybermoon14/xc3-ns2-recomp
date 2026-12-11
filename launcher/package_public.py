@@ -15,8 +15,8 @@ from package_qol import CMAKE_STORE_TEMPLATE
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
-DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview runtime-defaults".split())
-TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations nasm_unicode_shim stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
+DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview RELEASE_NOTES_v0.2.1-preview runtime-defaults".split())
+TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
@@ -35,7 +35,7 @@ REQUIRED = (
     "runtime/first_boot/controller_prompts.cpp", "runtime/first_boot/xc3_play_ui.cpp",
     "runtime/first_boot/xc3_scene_resolution.cpp", "runtime/first_boot/xc3_scene_resolution.h",
     "scripts/build_lifted_r3.py", "scripts/train_r3_pgo.py",
-    "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp", "tools/nasm_unicode_shim.cpp",
+    "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp",
     "tools/lift_profile.py", "tools/nxrecomp_bootstrap.py",
     "tools/m4_relocations.py", "tools/shader_parity.py", "tools/translate_r4_incremental.py",
     "tools/patch_nvn_shaders.py", "tools/patch_xc3_scene_resolution.py",
@@ -80,7 +80,7 @@ def source_file(path):
     return prefix=="tools" and path.stem in TOOLS
 
 
-def package(release,export,archive,portable_toolchain=None,version="0.2.0-preview"):
+def package(release,export,archive,portable_toolchain=None,version="0.2.1-preview"):
     updates.version_key(version)
     if export.exists() or archive.exists():
         raise ValueError("Select a new source export and archive path.")
@@ -222,6 +222,6 @@ if __name__=="__main__":
     cli.add_argument("export",type=Path)
     cli.add_argument("archive",type=Path)
     cli.add_argument("--portable-toolchain",type=Path,default=None)
-    cli.add_argument("--version", default="0.2.0-preview")
+    cli.add_argument("--version", default="0.2.1-preview")
     args=cli.parse_args()
     package(args.release,args.export,args.archive,args.portable_toolchain,args.version)
