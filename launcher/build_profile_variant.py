@@ -39,17 +39,21 @@ def build(standard, descriptor, output, profile):
     build = output / "cpu"
     build.mkdir(parents=True)
     shutil.copyfile(standard / "cpu/module_table.inc", build / "module_table.inc")
+    sys.path.insert(0, str(PROJECT / "scripts"))
+    from build_lifted_r3 import detect_host_march
+    host_march, _ = detect_host_march(tools["ClangCl"])
     command = [sys.executable, "-B", PROJECT / "scripts/build_lifted_r3.py", "--clang-cl", tools["ClangCl"],
                "--recomp-include", tools["Lifter"] / "include", "--lift-root", source, "--cold-base",
                standard / "cpu/objects", "--out", build / "objects", "--opt", "/O2",
-               "--march", "x86-64-v3", "--jobs", "1"]
+               "--march", host_march, "--jobs", "1"]
     command.extend(["--pgo-gen"] if profile is None else ["--pgo-use", profile])
     subprocess.run(list(map(str, command)), env=environment, check=True)
     backend.check_idle()
     link = [tools["PowerShell"], "-NoProfile", "-File", PROJECT / "launcher/build_native.ps1",
             "-NxrtCheckout", tools["Nxrt"], "-Media", tools["Media"], "-GraphicsSources", tools["Graphics"],
             "-Validator", tools["Validator"], "-ClangCl", tools["ClangCl"], "-ExeFs", exefs, "-CpuOutput", build,
-            "-Output", output / "link", "-VerifiedGenericRuntime", standard / "link/nxrt"]
+            "-Output", output / "link", "-VerifiedGenericRuntime", standard / "link/nxrt",
+            "-HostMarch", host_march]
     if profile is None:
         link.append("-ProfileInstrumentation")
     subprocess.run(list(map(str, link)), env=environment, check=True)

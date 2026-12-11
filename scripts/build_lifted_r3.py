@@ -262,6 +262,10 @@ def compile_flags(opt, march, pgo_gen=False, pgo_use=None):
         extra_flags.append("-Wno-profile-instr-out-of-date")
         extra_flags.append("-Wno-profile-instr-unprofiled")
 
+    isa_flags = ["-mcx16"]
+    if march != "x86-64":
+        isa_flags.append("-mfma")
+
     semantic_args = [
         "/nologo", "/c", opt, "/w",
         "/EHs-c-", "/GR-", "/GS-",
@@ -270,7 +274,7 @@ def compile_flags(opt, march, pgo_gen=False, pgo_use=None):
         "/clang:-ffp-contract=off",
         "-fno-math-errno",
         "-fno-threadsafe-statics",
-        "-mcx16", "-mfma",
+        *isa_flags,
         "-DNX_INLINE_INDIRECT",
         *extra_flags,
     ]
@@ -308,6 +312,40 @@ int main() {
     return std::printf("%lu\n", GetCurrentProcessId()) < 0;
 }
 """
+COMPILER_PROBE_BASELINE = r"""
+#include <nxrecomp/cxx.h>
+#include "funcs.h"
+#include <Windows.h>
+#include <corecrt.h>
+#include <cstdio>
+#include <emmintrin.h>
+
+extern "C" void ouroboros_probe(Ctx* ctx, const float* src, float* dst) {
+    const __m128 value = _mm_loadu_ps(src);
+    _mm_storeu_ps(dst, _mm_add_ps(_mm_mul_ps(value, value), value));
+    ctx->x[0] = std::bit_cast<uint32_t>(dst[0]);
+}
+
+int main() {
+    return std::printf("%lu\n", GetCurrentProcessId()) < 0;
+}
+"""
+
+
+def probe_host_cpu_features(clang: Path) -> set[str]:
+    native = subprocess.run([str(clang), "/nologo", "/c", "/clang:-march=native", "/clang:-###", "/Tc-"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=15, check=True)
+    return set(re.findall(r'"-target-feature" "\+([^"]+)"', native.stderr))
+
+
+def detect_host_march(clang: Path) -> tuple[str, list[str]]:
+    """Select x86-64-v3 when host CPU supports all v3 features, otherwise safe x86-64."""
+    features = probe_host_cpu_features(clang)
+    if not features:
+        raise ValueError("Clang could not determine host CPU instruction sets.")
+    missing = sorted(V3_FEATURES - features)
+    return ("x86-64" if missing else "x86-64-v3"), sorted(features)
 
 
 def compiler_preflight(clang, include, out, opt, march, linker=None):
@@ -318,28 +356,33 @@ def compiler_preflight(clang, include, out, opt, march, linker=None):
               "include": os.environ.get("INCLUDE", "").split(os.pathsep)}
     linker = linker or clang.with_name("lld-link.exe")
     report_error = ""
+    selected_march = march
     try:
         resource = subprocess.run([str(clang), "/clang:-print-resource-dir"], capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=15, check=True)
         record["resource_dir"] = resource.stdout.strip()
-        if march == "x86-64-v3":
-            native = subprocess.run([str(clang), "/nologo", "/c", "/clang:-march=native", "/clang:-###", "/Tc-"],
-                                    capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    timeout=15, check=True)
-            features = set(re.findall(r'"-target-feature" "\+([^"]+)"', native.stderr))
+        if march == "auto":
+            selected_march, feature_list = detect_host_march(clang)
+            record["cpu_features"] = feature_list
+            record["selected_target"] = selected_march
+        elif march == "x86-64-v3":
+            features = probe_host_cpu_features(clang)
             record["cpu_features"] = sorted(features)
             if not features:
                 raise ValueError("Clang could not determine host CPU instruction sets.")
             missing = sorted(V3_FEATURES - features)
             if missing:
                 raise ValueError(f"Unsupported instruction set for x86-64-v3. Missing: {', '.join(missing)}.")
+            record["selected_target"] = selected_march
+        else:
+            record["selected_target"] = selected_march
         with tempfile.TemporaryDirectory(prefix="lifted-preflight-", dir=out) as directory:
             folder = Path(directory)
             source, obj = folder / "probe.cpp", folder / "probe.obj"
             (folder / "funcs.h").write_text('#pragma once\nextern "C" void ouroboros_probe(Ctx*, const float*, float*);\n',
                                            encoding="utf-8")
-            source.write_text(COMPILER_PROBE, encoding="utf-8")
-            flags, _ = compile_flags(opt, march)
+            source.write_text(COMPILER_PROBE_BASELINE if selected_march == "x86-64" else COMPILER_PROBE, encoding="utf-8")
+            flags, _ = compile_flags(opt, selected_march)
             command = compiler_command(clang, flags, include, source, obj)
             record["command"] = command
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -370,7 +413,8 @@ def compiler_preflight(clang, include, out, opt, march, linker=None):
     atomic_write_json(receipt, record)
     if report_error:
         raise ValueError(f"Lifted compiler preflight error: {report_error} See logs/compiler-preflight.json.")
-    print("Lifted compiler preflight passed (x64 COFF and PE link, production headers and flags).", flush=True)
+    print(f"Lifted compiler preflight passed ({selected_march} COFF and PE link, production headers and flags).", flush=True)
+    return selected_march
 
 
 def main() -> int:
@@ -382,6 +426,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--opt", default="/O2", choices=("/O1", "/O2"))
+    ap.add_argument("--hot-opt", default=None, choices=("/O1", "/O2"),
+                    help="When --all is set, compile the 25 ETW-hot shards with this flag while cold shards use --opt")
     ap.add_argument("--march", default="cometlake")
     ap.add_argument("--all", action="store_true", help="Compile all 153 shards instead of selective hot set")
     ap.add_argument("--pgo-gen", action="store_true", help="Instrument hot shards with -fprofile-instr-generate")
@@ -423,9 +469,16 @@ def main() -> int:
     comp_ver = compiler_version(str(clang_path))
     toolchain_sdk_crt = sdk_crt_identity()
 
-    semantic_args, extra_flags = compile_flags(args.opt, args.march, args.pgo_gen, args.pgo_use)
+    resolved_march = args.march
+    if resolved_march == "auto":
+        resolved_march, _ = detect_host_march(clang_path)
 
-    all_tasks: list[tuple[str, Path, Path, bool]] = []
+    cold_opt = args.opt
+    hot_opt = args.hot_opt or args.opt
+    cold_semantic_args, cold_extra_flags = compile_flags(cold_opt, resolved_march, False, None)
+    hot_semantic_args, hot_extra_flags = compile_flags(hot_opt, resolved_march, args.pgo_gen, args.pgo_use)
+
+    all_tasks: list[tuple[str, Path, Path, bool, bool]] = []
     module_dirs: set[Path] = set()
     for mod in MODULES:
         mdir = lift_root / mod
@@ -433,9 +486,10 @@ def main() -> int:
         (out_dir / mod).mkdir(parents=True, exist_ok=True)
         for cpp in sorted(mdir.glob("*.cpp")):
             rel = f"{mod}/{cpp.name}"
-            is_hot = args.all or (rel in hot_set)
+            in_hot_set = rel in hot_set
+            should_compile = args.all or in_hot_set
             obj = out_dir / mod / (cpp.stem + ".cpp.obj")
-            all_tasks.append((mod, cpp, obj, is_hot))
+            all_tasks.append((mod, cpp, obj, should_compile, in_hot_set))
 
     if len(all_tasks) != 153:
         raise RuntimeError(f"Expected 153 lifted shards, found {len(all_tasks)}")
@@ -448,9 +502,9 @@ def main() -> int:
 
     linked_cold = 0
     reused_hot = 0
-    to_compile: list[tuple[str, Path, Path, dict[str, object]]] = []
-    for mod, cpp, obj, is_hot in all_tasks:
-        if not is_hot:
+    to_compile: list[tuple[str, Path, Path, dict[str, object], list[str]]] = []
+    for mod, cpp, obj, should_compile, in_hot_set in all_tasks:
+        if not should_compile:
             src_obj = cold_base / mod / obj.name
             ok_cold, cold_reason = validate_coff_x64(src_obj)
             if not ok_cold:
@@ -469,6 +523,9 @@ def main() -> int:
             linked_cold += 1
             continue
 
+        use_hot_profile = in_hot_set or (not args.all)
+        shard_opt = hot_opt if use_hot_profile else cold_opt
+        shard_args = hot_semantic_args if use_hot_profile else cold_semantic_args
         headers_for_shard = {**shared_headers, **mod_headers[cpp.parent]}
         meta: dict[str, object] = {
             "source_rel": f"{mod}/{cpp.name}",
@@ -476,9 +533,9 @@ def main() -> int:
             "header_hashes": headers_for_shard,
             "compiler_sha256": comp_sha,
             "compiler_version": comp_ver,
-            "compiler_args": semantic_args,
-            "target_arch": args.march or "x86-64",
-            "opt_flags": args.opt,
+            "compiler_args": shard_args,
+            "target_arch": resolved_march or "x86-64",
+            "opt_flags": shard_opt,
             "sdk_crt_identity": toolchain_sdk_crt,
             "lifter_revision": lifter_rev,
             "generated_source_identity": gen_identities[cpp.parent],
@@ -497,7 +554,7 @@ def main() -> int:
                 obj.unlink(missing_ok=True)
                 rpath.unlink(missing_ok=True)
         print(f"[cache-miss] {mod}/{cpp.name}: {reason}", flush=True)
-        to_compile.append((mod, cpp, obj, meta))
+        to_compile.append((mod, cpp, obj, meta, shard_args))
 
     if to_compile:
         free_mib = shutil.disk_usage(out_dir).free / (1024 ** 2)
@@ -509,7 +566,7 @@ def main() -> int:
 
     print(
         f"[lifted-r3] total=153 reused={reused_hot} cold_linked={linked_cold} compiling={len(to_compile)} "
-        f"opt={args.opt} march={args.march} jobs={args.jobs} extra={extra_flags}",
+        f"opt={cold_opt} hot_opt={hot_opt} march={resolved_march} jobs={args.jobs} extra={hot_extra_flags}",
         flush=True,
     )
 
@@ -520,12 +577,12 @@ def main() -> int:
     repeated_errors = {}
     systemic_error = None
 
-    def compile_one(item: tuple[str, Path, Path, dict[str, object]]) -> dict[str, object]:
-        mod, cpp, obj, meta = item
+    def compile_one(item: tuple[str, Path, Path, dict[str, object], list[str]]) -> dict[str, object]:
+        mod, cpp, obj, meta, shard_args = item
         s = time.monotonic()
         tid = threading.get_ident()
         tmp_obj = obj.parent / f".{cpp.stem}.{os.getpid()}.{tid}.{uuid.uuid4().hex}.obj.tmp"
-        cmd = compiler_command(clang_path, semantic_args, recomp_inc, cpp, tmp_obj)
+        cmd = compiler_command(clang_path, shard_args, recomp_inc, cpp, tmp_obj)
         rc = -1
         msg = ""
         publish_err = ""
@@ -672,14 +729,14 @@ def main() -> int:
 
     (out_dir / "build_failures.json").unlink(missing_ok=True)
     # Final post-compile verification pass before publishing build_manifest.json.
-    for mod, cpp, obj, is_hot in all_tasks:
+    for mod, cpp, obj, should_compile, _in_hot_set in all_tasks:
         coff_ok, coff_reason = validate_coff_x64(obj)
         if not coff_ok:
             raise RuntimeError(f"Post-build COFF verification failed on {obj}: {coff_reason}")
-        if is_hot and not receipt_path_for(obj).is_file():
+        if should_compile and not receipt_path_for(obj).is_file():
             raise RuntimeError(f"Post-build receipt missing on {obj}")
 
-    total_bytes = sum(o.stat().st_size for (_, _, o, _) in all_tasks)
+    total_bytes = sum(o.stat().st_size for (_, _, o, _, _) in all_tasks)
     manifest = {
         "source_root": str(lift_root),
         "cold_base": str(cold_base) if cold_base else None,
@@ -689,9 +746,10 @@ def main() -> int:
         "compiled_shards": len(to_compile),
         "failed_shards": 0,
         "verified_objects": 153,
-        "hot_shards": sorted(hot_set) if not args.all else "ALL",
-        "opt": args.opt,
-        "march": args.march,
+        "hot_shards": sorted(hot_set) if (not args.all or args.hot_opt) else "ALL",
+        "opt": cold_opt,
+        "hot_opt": hot_opt,
+        "march": resolved_march,
         "compiler_sha256": comp_sha,
         "compiler_version": comp_ver,
         "lifter_revision": lifter_rev,

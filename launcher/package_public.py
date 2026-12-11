@@ -15,13 +15,15 @@ from package_qol import CMAKE_STORE_TEMPLATE
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
-DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION runtime-defaults".split())
-TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe".split())
+DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview runtime-defaults".split())
+TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
     "launcher/Themes/Colors.xaml", "launcher/Themes/Controls.xaml", "launcher/Themes/Typography.xaml",
     "launcher/backend.py", "launcher/installation_diagnostics.py", "launcher/win_process.py",
+    "launcher/mod_manager.py", "launcher/mod_converter.py", "launcher/mod_formats.py", "launcher/save_manager.py",
+    "launcher/NvidiaReconstruction.cs",
     "launcher/qol_cli.py", "launcher/qol_update.py", "launcher/qol_transaction.py", "launcher/qol_steam.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
     "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py",
     "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1", "launcher/msvc_toolset.ps1",
@@ -31,10 +33,13 @@ REQUIRED = (
     "launcher/toolchain.example.json", "launcher/launcher.paths.example.json",
     "runtime/windows_native/CMakeLists.txt", "runtime/first_boot/boot.cpp",
     "runtime/first_boot/controller_prompts.cpp", "runtime/first_boot/xc3_play_ui.cpp",
+    "runtime/first_boot/xc3_scene_resolution.cpp", "runtime/first_boot/xc3_scene_resolution.h",
     "scripts/build_lifted_r3.py", "scripts/train_r3_pgo.py",
     "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp",
     "tools/lift_profile.py", "tools/nxrecomp_bootstrap.py",
     "tools/m4_relocations.py", "tools/shader_parity.py", "tools/translate_r4_incremental.py",
+    "tools/patch_nvn_shaders.py", "tools/patch_xc3_scene_resolution.py",
+    "tools/patch_p1_performance.py", "tools/patch_p2_pipeline.py", "tools/patch_p3_performance.py",
     "docs/QUICKSTART.md", "docs/BUILD.md", "docs/runtime-defaults.ini",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "CREDITS.md", "CODE_PROVENANCE.md", "README.md",
     "localization/en-US.json", "localization/ja-JP.json", "localization/pt-BR.json",
@@ -51,10 +56,13 @@ def source_file(path):
         "tests/test_launcher_r7.py","tests/test_standalone_r8.py","tests/test_premium_launcher.py",
         "tests/test_controller_prompts.py","tests/test_tools.py","tests/test_locale_and_portable.py",
         "tests/test_object_cache_and_pipeline.py", "tests/test_community_installation.py", "tests/test_launcher_qol.py",
+        "tests/test_bug003_bug004_regressions.py", "tests/test_release_signing.py",
+        "tests/test_universal_mod_support.py", "tests/test_universal_save_support.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",
         "docs/images/launcher-controls.png","docs/images/launcher-installation.png",
+        "docs/images/launcher-mods.png","docs/images/launcher-updates.png",
     ):
         return True
     if path.suffix not in EXTENSIONS and path.name!="CMakeLists.txt":
@@ -71,7 +79,7 @@ def source_file(path):
     return prefix=="tools" and path.stem in TOOLS
 
 
-def package(release,export,archive,portable_toolchain=None,version="0.1.2-preview"):
+def package(release,export,archive,portable_toolchain=None,version="0.2.0-preview"):
     updates.version_key(version)
     if export.exists() or archive.exists():
         raise ValueError("Select a new source export and archive path.")
@@ -130,6 +138,8 @@ def package(release,export,archive,portable_toolchain=None,version="0.1.2-previe
     head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"]).decode("utf-8",errors="replace").strip()
     summary={
         "launcher_version":version,
+        "runtime_version":version,
+        "runtime_profile":"p3-selective-o2",
         "source_commit":head,
         "scope":"self-contained Windows preview with portable toolchain",
         "default_language":"en-US",
@@ -155,15 +165,21 @@ def package(release,export,archive,portable_toolchain=None,version="0.1.2-previe
         "and pinned upstream runtime/recomp sources under toolchain\\.\n"
         "Only proprietary Microsoft Windows SDK & MSVC CRT headers/libraries (if not already present on\n"
         "your PC) are downloaded automatically from official Microsoft servers after your explicit consent.\n\n"
-        "QUICK START\n"
+        "QUICK START (NEW INSTALLATION)\n"
         "1. Extract this entire ZIP to a clean folder (for example, C:\\Games\\ProjectOuroboros).\n"
         "2. Double-click xc3-launcher.exe (English default; 5 languages available under Language).\n"
         "3. Open Installation, select your authorized plaintext NUP or extracted dump (exefs + content),\n"
         "   and choose an empty or resumable destination folder (~40 GiB free for NUP, ~8 GiB for dump).\n"
         "4. Click Install Game. No manual developer tools, PATH edits, or PowerShell commands are required.\n\n"
-        "For a previous STL1000 failure, select the same game source and existing destination.\n"
-        "The installer reuses verified prepared files and resolves the compatible MSVC 14.44 toolset.\n\n"
-        "Documentation: docs\\QUICKSTART.md, docs\\UPDATING.md, docs\\STEAM.md, docs\\TROUBLESHOOTING.md\n"
+        "UPGRADING FROM v0.1.0-preview / v0.1.1-preview / v0.1.2-preview\n"
+        "v0.2.0-preview includes major native runtime improvements (P3 performance, fixed 1080p policy,\n"
+        "universal RomFS mods, external save import, and the integrated NVIDIA dependency manager).\n"
+        "1. Close the game and old launcher. Keep your existing game folder, saves, mods, and shaders.\n"
+        "2. Extract this full ZIP into a separate launcher folder and open xc3-launcher.exe.\n"
+        "3. Select your existing game folder and click Upgrade Runtime to v0.2.0-preview.\n"
+        "   Prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU\n"
+        "   objects are reused automatically; only the 25 hot shards and native runtime are rebuilt.\n\n"
+        "Documentation: docs\\QUICKSTART.md, docs\\UPDATING.md, docs\\MODS.md, docs\\STEAM.md, docs\\TROUBLESHOOTING.md\n"
         "Manifest:      DEPENDENCIES.json, BUILD_INFO.json, SHA256SUMS.txt\n"
         "Repository:    https://github.com/Cybermoon14/xc3-ns2-recomp\n"
         "License:       GPL-3.0 (see LICENSE, THIRD_PARTY_NOTICES.md, and licenses\\)\n"
@@ -205,6 +221,6 @@ if __name__=="__main__":
     cli.add_argument("export",type=Path)
     cli.add_argument("archive",type=Path)
     cli.add_argument("--portable-toolchain",type=Path,default=None)
-    cli.add_argument("--version", default="0.1.2-preview")
+    cli.add_argument("--version", default="0.2.0-preview")
     args=cli.parse_args()
     package(args.release,args.export,args.archive,args.portable_toolchain,args.version)

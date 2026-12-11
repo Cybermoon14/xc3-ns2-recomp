@@ -18,6 +18,7 @@ param(
     [string]$SdkBin,
     [string]$ToolchainIdentity,
     [string]$VerifiedGenericRuntime,
+    [string]$HostMarch = 'x86-64-v3',
     [int]$ParallelJobs = 0,
     [switch]$ProfileInstrumentation,
     [switch]$ConfigureOnly
@@ -121,7 +122,9 @@ $settings = @(
     "-DOUROBOROS_SDK_NSO=$ExeFs/sdk",'-DOUROBOROS_RUNTIME_V036=ON','-DOUROBOROS_PLAY_UI=ON',
     '-DOUROBOROS_TPOOL_MULTISNAP=ON','-DOUROBOROS_R3_TEMPORAL=ON','-DOUROBOROS_SCENE_RESOLUTION=ON','-DOUROBOROS_R3_DISPATCH=ON',
     '-DOUROBOROS_R3_SDK_HLE=ON','-DOUROBOROS_R3_NVN=ON','-DOUROBOROS_R3_GFX_RECOVERY=ON',
-    '-DOUROBOROS_R5_STABILITY=ON','-DOUROBOROS_R6_PROMPTS=ON','-DOUROBOROS_R7_UI_CATALOG=ON',
+    '-DOUROBOROS_R5_STABILITY=ON','-DOUROBOROS_P1_PERFORMANCE=ON','-DOUROBOROS_P3_PERFORMANCE=ON',
+    "-DOUROBOROS_HOST_MARCH=$HostMarch",
+    '-DOUROBOROS_R6_PROMPTS=ON','-DOUROBOROS_R7_UI_CATALOG=ON',
     '-DOUROBOROS_SDK_EXTRA_ENTRIES=ON','-DOUROBOROS_SPIRV_XFB_FIX=ON')
 if ($Python) { $settings += "-DPython3_EXECUTABLE=$Python" }
 if ($Glslang) { $settings += "-DOUROBOROS_GLSLANG=$Glslang" }

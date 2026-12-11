@@ -442,8 +442,9 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
         "${vendor}/runtime/src/gfx/nvn/nvn_objects.cpp"
       )
     endif()
-    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-      target_compile_options(xc3 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/clang:-march=x86-64-v3>)
+    set(OUROBOROS_HOST_MARCH "x86-64-v3" CACHE STRING "Host CPU ISA target for P1/P3 C++ compilation (x86-64-v3 or x86-64)")
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND OUROBOROS_HOST_MARCH)
+      target_compile_options(xc3 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/clang:-march=${OUROBOROS_HOST_MARCH}>)
     endif()
     target_compile_definitions(xc3 PRIVATE OUROBOROS_P1_PERFORMANCE=1)
   endif()
