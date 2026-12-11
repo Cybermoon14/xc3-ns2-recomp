@@ -15,16 +15,14 @@
 - **Selective `/O2` hot lifted-code compilation & CPU compatibility:** Public installations now automatically compile the 25 hottest lifted CPU shards at `/O2` and the remaining 128 cold shards at `/O1`, while automatically detecting host CPU ISA (`x86-64-v3` when supported, safe `x86-64` fallback on pre-AVX2 CPUs).
 - **Improved pipeline compilation scheduling:** Disabled unnecessary cold GPL background shader compilation by default (`[nvn] gpl_cold = 0`) and persisted expensive (`>= 50 ms`) Vulkan graphics pipelines on orderly exit.
 
-### Reference Title-Screen Benchmark (Single Hardware Configuration)
+### Reference Benchmarks (Single Hardware Configuration)
 
 Measured on the project reference PC (**Intel Core i5-10400, NVIDIA GeForce RTX 3060 12 GB, 16 GB RAM, Windows 11**, Fixed `1920×1080`, TAAU, VSync, 60 FPS limit, general game mods disabled):
 
-- **Title screen average FPS:** `50.4 FPS` → **`59.8 FPS`** (confirmed by the project owner)
-- **Measured Vulkan GPU pass time (67 buckets):** `19.23 ms` → **`4.06–4.42 ms`** (`-77.9%`)
-- **Oversized-buffer PCIe escapes (title workload):** `357,540 / 10s` → **`0`** (`-100%`)
-- **Recorded NVN commands per frame (title workload):** `10,362` → **`8,179`** (`-21.1%`)
+- **Title screen (Public selective `/O2` build, no PGO):** `50.4 FPS` (`P2.1`) → **`59.8–59.9 FPS`** (`1% low 48.0–48.5 FPS`, GPU pass time `4.30–4.49 ms`, `0` oversized-buffer PCIe escapes, `8,110–8,153` recorded cmds/f — matching the local P3 PGO build's `59.9 FPS` / `4.47–4.58 ms` GPU)
+- **Eagus Wilderness warm gameplay (paired 60 s window):** Public selective `/O2` (no PGO) averaged **`51.4 FPS`** (`48.9–58.5 FPS`, `1% low 32.9–45.0 FPS`, `guest_other 12.44 ms`) vs accepted local P3 (with PGO) averaging **`51.9 FPS`** (`49.1–55.8 FPS`, `1% low 35.9–41.4 FPS`, `guest_other 11.79 ms`)
 
-*Transparency note: These are **title-screen benchmark results on one hardware configuration** and must not be extrapolated to locked 60 FPS across the entire game. In addition, the local P3 reference build used an optional locally trained LLVM 19 PGO profile that is game-derived and **not redistributed** in public archives; clean public installations automatically reproduce all P3 runtime, VRAM mirroring, NVN recording, pipeline, and selective `/O2` hot-shard optimizations, and bundle `scripts/train_r3_pgo.py` + `launcher/build_profile_variant.py` for users who wish to train a local PGO profile from their own gameplay.*
+*Transparency note: These measurements are from a **single reference hardware configuration** and must not be extrapolated to locked 60 FPS across the entire game. The private development LLVM 19 PGO profile is game-derived and **not redistributed** in public archives; clean public installations automatically reproduce all P3 runtime, VRAM mirroring, NVN recording, pipeline, and selective `/O2` hot-shard optimizations, and bundle `scripts/train_r3_pgo.py` + `launcher/build_profile_variant.py` for users who wish to train a local PGO profile from their own gameplay.*
 
 ---
 
