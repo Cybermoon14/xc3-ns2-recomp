@@ -6,15 +6,15 @@ Production signing is performed by the project owner in a private Windows PowerS
 
 From a private terminal run:
 
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action NewKey
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action NewKey
 
-The tool requires a new local NTFS vault on M: outside the project. The default is M:\Ouroboros-Signing-Vault. It creates an owner-only DACL, generates an RSA 3072-bit key through Windows/.NET cryptography, and saves encrypted PKCS#8 using AES-256-CBC and PBKDF2-HMAC-SHA256 with 600,000 iterations. Choose a unique, high-entropy passphrase of at least 16 characters. The unencrypted private key is not exported. The RSA object and the passphrase buffers are limited to the signing process.
+The tool requires a new local NTFS vault outside the project (passed via `-Vault`). It creates an owner-only DACL, generates an RSA 3072-bit key through Windows/.NET cryptography, and saves encrypted PKCS#8 using AES-256-CBC and PBKDF2-HMAC-SHA256 with 600,000 iterations. Choose a unique, high-entropy passphrase of at least 16 characters. The unencrypted private key is not exported. The RSA object and the passphrase buffers are limited to the signing process.
 
-The terminal prints the **public** SHA-256 fingerprint of the DER SubjectPublicKeyInfo. The **public** JSON goes to M:\Project Ouroboros\Signing\publisher-key.public.json. Save and independently confirm that fingerprint. Share only the public JSON or its fingerprint. Never share the encrypted key file or the passphrase.
+The terminal prints the **public** SHA-256 fingerprint of the DER SubjectPublicKeyInfo. The **public** JSON goes to `<project-root>\Signing\publisher-key.public.json`. Save and independently confirm that fingerprint. Share only the public JSON or its fingerprint. Never share the encrypted key file or the passphrase.
 
 If the vault already exists and its public JSON needs to be reconstructed, choose a new public output filename and run:
 
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action ExportPublic -PublicKey 'M:\Project Ouroboros\Signing\publisher-key.recovered.public.json'
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action ExportPublic -PublicKey '<project-root>\Signing\publisher-key.recovered.public.json'
 
 Different explicitly named vaults may be used to rotate keys. Do not put a vault below the project, a Git working tree, a release directory, a file sync folder or a network share.
 
@@ -24,11 +24,11 @@ The first local signer could reject a valid vault after writing the encrypted ke
 
 If inspection confirms this exact case and the existing file grants access only to your account, open a private PowerShell under the same Windows account that created the vault. Run these commands for the exact file. This operation sets the file's owner SID and preserves its existing DACL and encrypted bytes. ExportPublic validates the directory and file again before reading the existing key.
 
-    $key = 'M:\Ouroboros-Signing-Vault\publisher-key.encrypted.pk8'
+    $key = '<private-vault-dir>\publisher-key.encrypted.pk8'
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     & "$env:SystemRoot\System32\icacls.exe" $key /setowner "*$sid"
     if ($LASTEXITCODE -ne 0) { throw 'Could not set the encrypted key file owner.' }
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action ExportPublic
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action ExportPublic
 
 At the hidden prompt enter the passphrase originally chosen for the existing key. ExportPublic writes only public parameters and prints the public SHA-256 fingerprint. NewKey is reserved for a new vault path.
 
@@ -37,27 +37,27 @@ At the hidden prompt enter the passphrase originally chosen for the existing key
 Use the complete fingerprint shown in the owner's terminal. The approval tool recomputes it from the RSA modulus and exponent and changes only the literal public trust map in the updater.
 
     $fingerprint = 'paste-the-64-character-public-sha256-fingerprint-here'
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action EmbedPublic -Fingerprint $fingerprint
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action EmbedPublic -Fingerprint $fingerprint
 
 Review the diff in launcher/qol_update.py and commit the public-only change. Then build using the committed public trust map:
 
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action Build -Fingerprint $fingerprint
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action Build -Scope Runtime -Version 0.2.0-preview -Fingerprint $fingerprint
 
-Build requires a clean checkout and a new release directory. It builds the WPF launcher, stages the reused portable dependencies, verifies the previous published ZIP against its pinned SHA-256, generates the full ZIP, calculates the exact changed-file ZIP, and creates the unsigned manifest. The default destination is M:\Project Ouroboros\Releases\v0.1.2-preview-signed. Preflight compares the archived public trust map with the reviewed source, verifies both payloads and the per-file before/after hashes and rejects changed dependency/runtime contents outside the managed scope. Generated build staging is disposed separately from release files.
+Build requires a clean checkout and a new release directory. It builds the WPF launcher, stages the reused portable dependencies, verifies the previous published ZIP against its pinned SHA-256, generates the full ZIP, calculates the incremental delta ZIP (for `-Scope Launcher` releases) or a runtime-migration manifest (for `-Scope Runtime` releases), and creates the unsigned manifest. The default destination is `<project-root>\Releases\v<Version>-signed`. Preflight compares the archived public trust map with the reviewed source, verifies payloads and internal checksums, and rejects private or restricted files. Generated build staging is disposed separately from release files.
 
-For future previews pass the target -Version, the published -Baseline ZIP and its independently verified -BaselineSha to Build, Sign, Seal and Verify. All subcommands use the same distribution schema and trust anchor. Only a separately verified full installation can adopt runtime or toolchain changes outside schema 1.
+For future previews pass the target `-Version`, `-Scope` (`Launcher` or `Runtime`), the published `-Baseline` ZIP and its independently verified `-BaselineSha` to Build, Sign, Seal and Verify. All subcommands use the same trust anchor. Releases with native runtime changes declare `scope: "launcher+runtime"` so older launchers never attempt an incomplete launcher-only replacement.
 
 ## 3. Authorize one exact manifest
 
 In the same private terminal run:
 
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action Sign -Fingerprint $fingerprint
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action Sign -Fingerprint $fingerprint -ReleaseDirectory '<release-dir>'
 
-Review the public publisher fingerprint and manifest digest displayed by the signer. Type SIGN to authorize those exact bytes and unlock the vault only at the hidden prompt. The owner tool rejects keys with a different public fingerprint. It generates a detached pending signature. The normal updater verifier validates the actual signed manifest and both ZIPs before the workflow promotes the detached signature and writes SHA256SUMS.txt.
+Review the public publisher fingerprint and manifest digest displayed by the signer. Type SIGN to authorize those exact bytes and unlock the vault only at the hidden prompt. The owner tool rejects keys with a different public fingerprint. It generates a detached pending signature. The normal updater verifier validates the actual signed manifest and payloads before the workflow promotes the detached signature and writes SHA256SUMS.txt.
 
 Use Verify to repeat the complete public verification with no passphrase:
 
-    & 'M:\Project Ouroboros\Development\scripts\release-signing.ps1' -Action Verify -Fingerprint $fingerprint
+    & '<project-root>\Development\scripts\release-signing.ps1' -Action Verify -Fingerprint $fingerprint -ReleaseDirectory '<release-dir>'
 
 If the console is interrupted after producing a pending or final signature, Seal re-verifies it and reconstructs the checksum list. It does not replace an existing final signature. If files have changed or fail verification, keep the candidate unpublished and rebuild in a fresh release directory. Never patch a signed ZIP or manifest.
 
