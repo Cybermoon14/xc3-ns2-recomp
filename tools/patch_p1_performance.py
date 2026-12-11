@@ -302,6 +302,46 @@ def patch_gpu_pool(src: Path, dst: Path) -> None:
         "pool_gpu_write_stamp",
     )
 
+    # Capture's validity writers run on replay. Other threads can clear bits.
+    # The combined pass observes and clears each word using the same atomics.
+    text = replace_once(
+        text,
+        "namespace nxrt::nvn::be {",
+        "namespace nxrt::mem::ww {\n"
+        "bool invalidate_and_test(Region* r, uint64_t first, uint64_t count);\n"
+        "}\n\nnamespace nxrt::nvn::be {",
+        "pool_invalidate_declaration",
+    )
+    text = replace_once(
+        text,
+        "    if (mirror_capture_on()) {\n"
+        "        if (use == kWriteUpdate) return false;",
+        "    const bool capture = mirror_capture_on();\n"
+        "    if (capture) {\n"
+        "        if (use == kWriteUpdate) return false;",
+        "pool_gpu_write_capture",
+    )
+    text = replace_once(
+        text,
+        "    const bool stale = mem::ww::any_valid(m.ww, first, last - first + 1);\n"
+        "    if (stale && !mirror_capture_on()) {",
+        "    const uint64_t count = last - first + 1;\n"
+        "    const bool stale = capture ? mem::ww::invalidate_and_test(m.ww, first, count)\n"
+        "                               : mem::ww::any_valid(m.ww, first, count);\n"
+        "    if (stale && !capture) {",
+        "pool_combined_validity_scan",
+    )
+    text = replace_once(
+        text,
+        "    mem::ww::invalidate(m.ww, first, last - first + 1);\n"
+        "    {\n"
+        "        const uint64_t ser = current_serial();",
+        "    if (!capture) mem::ww::invalidate(m.ww, first, count);\n"
+        "    {\n"
+        "        const uint64_t ser = current_serial();",
+        "pool_skip_second_validity_scan",
+    )
+
     write_changed(dst, text)
 
 
@@ -356,6 +396,48 @@ def patch_write_watch(src: Path, dst: Path) -> None:
     cp_gap_new = """    // P1.1: keep 256 words (64 MiB) coalescing — real XC3 telemetry proved 4 words regressed poll from 1.3ms to 2.8ms.
     static const uint64_t kMaxGapWords = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("memory", "ww_gap_words", 256)));"""
     text = replace_once(text, cp_gap_old, cp_gap_new, "ww_capture_poll_gap")
+
+    text = replace_once(
+        text,
+        "void set_bits(std::atomic<uint64_t>* bm, uint64_t first, uint64_t count, bool on) {\n"
+        "    uint64_t p = first;",
+        "template <bool ObserveClear = false>\n"
+        "bool set_bits(std::atomic<uint64_t>* bm, uint64_t first, uint64_t count, bool on) {\n"
+        "    bool cleared = false;\n"
+        "    uint64_t p = first;",
+        "write_watch_observe_clear",
+    )
+    text = replace_once(
+        text,
+        "        const uint64_t cur = bm[w].load(std::memory_order_relaxed);\n"
+        "        if (on) { if ((cur & mask) != mask) bm[w].fetch_or(mask, std::memory_order_acq_rel); }\n"
+        "        else { if (cur & mask) bm[w].fetch_and(~mask, std::memory_order_acq_rel); }\n"
+        "        p += hi - lo;\n"
+        "    }\n"
+        "}",
+        "        const uint64_t cur = bm[w].load(ObserveClear ? std::memory_order_acquire : std::memory_order_relaxed);\n"
+        "        if (on) { if ((cur & mask) != mask) bm[w].fetch_or(mask, std::memory_order_acq_rel); }\n"
+        "        else if (cur & mask) {\n"
+        "            bm[w].fetch_and(~mask, std::memory_order_acq_rel);\n"
+        "            if constexpr (ObserveClear) cleared = true;\n"
+        "        }\n"
+        "        p += hi - lo;\n"
+        "    }\n"
+        "    return cleared;\n"
+        "}",
+        "write_watch_clear_bits",
+    )
+    text = replace_once(
+        text,
+        "void set_guard_handler(GuardHandler fn)",
+        "bool invalidate_and_test(Region* r, uint64_t first, uint64_t count) {\n"
+        "    if (!r || first >= r->npages) return false;\n"
+        "    count = std::min(count, r->npages - first);\n"
+        "    return set_bits<true>(r->valid.get(), first, count, false);\n"
+        "}\n\n"
+        "void set_guard_handler(GuardHandler fn)",
+        "write_watch_invalidate_and_test",
+    )
 
     write_changed(dst, text)
 
