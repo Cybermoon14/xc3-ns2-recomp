@@ -329,6 +329,22 @@ public partial class MainWindow
             lower.Contains("shader corpus") || lower.Contains("sured"))
             return new("Shader Translation Failure", "Verify your source archives and toolchain\\translator\\spirv_harness.exe integrity, then click Retry to resume from the last valid batch checkpoint.");
 
+        // 7b. NASM / dav1d assembly diagnostics (specific categories before generic Compilation Failure)
+        if (lower.Contains("nasm compatibility workspace unavailable"))
+            return new("NASM Compatibility Workspace Unavailable", "Ensure the installation drive or C:\\Users\\Public is writable without special characters, then click Retry. Completed stages are preserved.");
+        if (lower.Contains("nasm executable is unavailable") || lower.Contains("nasm was not found") ||
+            (lower.Contains("nasm") && lower.Contains("failed version check")))
+            return new("NASM Unavailable", "Re-extract the complete release ZIP so toolchain\\nasm\\nasm.exe is present and intact, then click Retry.");
+        if ((lower.Contains("nasm") || lower.Contains("dav1d") || lower.Contains(".asm:")) &&
+            (lower.Contains("path too long") || lower.Contains("filename too long") || lower.Contains("exceeds max_path")))
+            return new("NASM Path Too Long", "Move the launcher or installation directory to a shorter path (e.g. D:\\Ouroboros\\Game), then click Retry. Completed stages are preserved.");
+        if ((lower.Contains("nasm") || lower.Contains("dav1d") || lower.Contains(".asm:")) &&
+            (lower.Contains("unable to open output file") || lower.Contains("unable to open input file") ||
+             lower.Contains("unable to stage") || lower.Contains("unable to publish assembled object")))
+            return new("NASM Output / Path Failure", "NASM could not access the build path (often caused by special Unicode characters, antivirus locks, or permissions). Update to the latest launcher or use a short ASCII folder, then click Retry. Completed stages are preserved.");
+        if (lower.Contains("nasm preflight error") || lower.Contains("nasm_unicode_shim:"))
+            return new("NASM Assembly Failure", "Inspect the NASM output via Open Log or Copy Diagnostics. Completed stages are preserved when you click Retry.");
+
         // 8. Native compilation / linking failures
         if (lower.Contains("clang-cl") || lower.Contains("lld-link") || lower.Contains("cmake") ||
             lower.Contains("ninja") || lower.Contains("lifted-r3") || lower.Contains("compile the generic runtime") ||
@@ -356,10 +372,18 @@ public partial class MainWindow
             .Where(l => l.Length > 0)
             .ToArray();
         if (lines.Length == 0) return "Operation failed without diagnostic output.";
-        // For Python tracebacks, prefer the final exception line rather than "Traceback (most recent call last):"
+        // For Python tracebacks or native tool fatal errors, prefer the actual fatal/exception line over banner lines.
         for (int i = lines.Length - 1; i >= 0; i--)
         {
             if (Regex.IsMatch(lines[i], @"^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception):"))
+                return lines[i];
+        }
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            if (lines[i].Contains("fatal:", StringComparison.OrdinalIgnoreCase) ||
+                lines[i].Contains("fatal error:", StringComparison.OrdinalIgnoreCase) ||
+                lines[i].StartsWith("nasm_unicode_shim:", StringComparison.OrdinalIgnoreCase) ||
+                lines[i].StartsWith("NASM preflight error", StringComparison.OrdinalIgnoreCase))
                 return lines[i];
         }
         return lines[0];

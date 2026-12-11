@@ -16,7 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
 DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview runtime-defaults".split())
-TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
+TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations nasm_unicode_shim stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
@@ -25,7 +25,7 @@ REQUIRED = (
     "launcher/mod_manager.py", "launcher/mod_converter.py", "launcher/mod_formats.py", "launcher/save_manager.py",
     "launcher/NvidiaReconstruction.cs",
     "launcher/qol_cli.py", "launcher/qol_update.py", "launcher/qol_transaction.py", "launcher/qol_steam.py", "launcher/build_inputs.py", "launcher/build_native.ps1",
-    "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py",
+    "launcher/build_shaders.py", "launcher/build_translator.ps1", "launcher/clean_install.py", "launcher/nasm_compat.py",
     "launcher/configure_toolchain.ps1", "launcher/provision_dependencies.ps1", "launcher/msvc_toolset.ps1",
     "launcher/assemble_portable_toolchain.ps1",
     "launcher/build_profile_variant.py", "launcher/shader-reference-r4.tsv",
@@ -35,7 +35,7 @@ REQUIRED = (
     "runtime/first_boot/controller_prompts.cpp", "runtime/first_boot/xc3_play_ui.cpp",
     "runtime/first_boot/xc3_scene_resolution.cpp", "runtime/first_boot/xc3_scene_resolution.h",
     "scripts/build_lifted_r3.py", "scripts/train_r3_pgo.py",
-    "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp",
+    "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp", "tools/nasm_unicode_shim.cpp",
     "tools/lift_profile.py", "tools/nxrecomp_bootstrap.py",
     "tools/m4_relocations.py", "tools/shader_parity.py", "tools/translate_r4_incremental.py",
     "tools/patch_nvn_shaders.py", "tools/patch_xc3_scene_resolution.py",
@@ -58,6 +58,7 @@ def source_file(path):
         "tests/test_object_cache_and_pipeline.py", "tests/test_community_installation.py", "tests/test_launcher_qol.py",
         "tests/test_bug003_bug004_regressions.py", "tests/test_release_signing.py",
         "tests/test_universal_mod_support.py", "tests/test_universal_save_support.py",
+        "tests/test_issue9_nasm_unicode.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",

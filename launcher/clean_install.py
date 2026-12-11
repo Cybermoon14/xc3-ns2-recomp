@@ -460,6 +460,11 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     backend.check_cancel()
     host_march = verify_lifted_toolchain(tools, env, dest / "logs")
     print(f"Selected host CPU target: {host_march}", flush=True)
+    effective_nasm = None
+    if "Nasm" in tools:
+        from nasm_compat import prepare_effective_nasm
+        backend.check_cancel()
+        effective_nasm = prepare_effective_nasm(tools, env, dest, dest / "logs", source_root)
     toolchain_id = link_toolchain_identity(tools, env)
     print("[STAGE 1/6] Verify Game Data", flush=True)
     info=backend.validate(source)
@@ -586,13 +591,16 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                    "-LlvmLib", tools.get("LlvmLib", tools["ClangCl"].with_name("llvm-lib.exe"))]
     if "SdkBin" in tools:
         native_args.extend(["-SdkBin", tools["SdkBin"]])
-    if "Nasm" in tools:
+    if effective_nasm is not None:
+        native_args.extend(["-Nasm", effective_nasm])
+    elif "Nasm" in tools:
         native_args.extend(["-Nasm", tools["Nasm"]])
     if "Glslang" in tools:
         native_args.extend(["-Glslang", tools["Glslang"]])
     runtime_sources = sorted(path for path in (source_root/"runtime").rglob("*") if path.is_file())
     runtime_sources += sorted((source_root/"localization").glob("*.json"))
-    runtime_sources += [source_root/"launcher/build_native.ps1", source_root/"tools/make_ui_catalog.py",
+    runtime_sources += [source_root/"launcher/build_native.ps1", source_root/"launcher/nasm_compat.py",
+                        source_root/"tools/nasm_unicode_shim.cpp", source_root/"tools/make_ui_catalog.py",
                         source_root/"tools/prepare_m6_deps.ps1", source_root/"tools/r6_bc7_bridge.cpp",
                         source_root/"tools/lift_sdk_extra_entries.py",
                         source_root/"resources/windows/xc3.rc", source_root/"assets/branding/ouroboros.ico"]
@@ -846,6 +854,11 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
         print("[UPGRADE 1/4] Verifying toolchain, game data, and shader pack...", flush=True)
         backend.check_cancel()
         host_march = verify_lifted_toolchain(tools, env, dest / "logs")
+        effective_nasm = None
+        if "Nasm" in tools:
+            from nasm_compat import prepare_effective_nasm
+            backend.check_cancel()
+            effective_nasm = prepare_effective_nasm(tools, env, dest, dest / "logs", source_root)
         toolchain_id = link_toolchain_identity(tools, env)
 
         exefs = Path(info["exefs"]).resolve()
@@ -953,7 +966,9 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
                 native_args.extend(["-VerifiedGenericRuntime", str(existing_nxrt)])
             if "SdkBin" in tools:
                 native_args.extend(["-SdkBin", str(tools["SdkBin"])])
-            if "Nasm" in tools:
+            if effective_nasm is not None:
+                native_args.extend(["-Nasm", str(effective_nasm)])
+            elif "Nasm" in tools:
                 native_args.extend(["-Nasm", str(tools["Nasm"])])
             if "Glslang" in tools:
                 native_args.extend(["-Glslang", str(tools["Glslang"])])

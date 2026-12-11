@@ -81,6 +81,7 @@ def diagnostics(install, release, ui_stage):
     install, release = install.resolve(), release.resolve()
     meta = read_record(release / "BUILD_INFO.json")
     preflight = read_record(install / "logs/compiler-preflight.json")
+    nasm_preflight = read_record(install / "logs/nasm-preflight.json")
     descriptor = read_record(install / "_toolchain/toolchain.local.json")
     paths = descriptor.get("paths", {})
     sdk = re.search(r"\b10\.0\.\d+\.\d+\b", paths.get("SdkInclude", ""))
@@ -109,6 +110,10 @@ def diagnostics(install, release, ui_stage):
         "compiler_preflight_command": command_summary(preflight.get("command"), install, release),
         "link_preflight_command": command_summary(preflight.get("link_command"), install, release),
         "link_preflight_exit_code": preflight.get("link_exit_code"),
+        "nasm_preflight_status": clean_text(nasm_preflight.get("status", "")),
+        "nasm_preflight_mode": clean_text(nasm_preflight.get("mode", "")),
+        "nasm_preflight_version": clean_text(nasm_preflight.get("nasm_version", "")),
+        "nasm_preflight_error": clean_text(nasm_preflight.get("error", "")),
         "failed_compiler_shards": shard_log.get("failed_count", 0),
         "unscheduled_compiler_shards": shard_log.get("unscheduled", 0),
         "compiler_failures": shard_failures,

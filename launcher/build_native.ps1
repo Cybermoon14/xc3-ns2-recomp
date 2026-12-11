@@ -29,7 +29,7 @@ if ($ParallelJobs -le 0) {
 }
 
 function Get-FreshCMakeArgument {
-    param([string]$BuildDir, [string]$SourceDir)
+    param([string]$BuildDir, [string]$SourceDir, [string]$ExpectedNasm = '')
     $cache = Join-Path $BuildDir 'CMakeCache.txt'
     if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { return }
     $expected = (Resolve-Path -LiteralPath $SourceDir).Path.Replace('\', '/').TrimEnd('/')
@@ -40,8 +40,14 @@ function Get-FreshCMakeArgument {
         !(Test-Path -LiteralPath $stamp -PathType Leaf) -or
         (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $ToolchainIdentity
     )
-    if ($sourceChanged -or $toolchainChanged) {
-        Write-Host "Refreshing the local CMake cache because its source or toolchain identity changed."
+    $nasmChanged = $false
+    if ($ExpectedNasm) {
+        $nasmLine = Select-String -LiteralPath $cache -Pattern '^NXRT_NASM:FILEPATH=(.+)$' | Select-Object -First 1
+        $wantedNasm = $ExpectedNasm.Replace('\', '/').TrimEnd('/')
+        $nasmChanged = $null -eq $nasmLine -or $nasmLine.Matches[0].Groups[1].Value.Trim().Replace('\', '/').TrimEnd('/') -ine $wantedNasm
+    }
+    if ($sourceChanged -or $toolchainChanged -or $nasmChanged) {
+        Write-Host "Refreshing the local CMake cache because its source, NASM, or toolchain identity changed."
         '--fresh'
     }
 }
@@ -103,9 +109,9 @@ $nxrtArgs = @('-S',"$nxrt/runtime",'-B',$generic,
     '-DNXRT_ASTC2BC7=OFF','-DNXRT_DAV1D=ON',"-DNXRT_FFMPEG_DIR=$Media",
     "-DNXRT_LIBVPX_INCLUDE=$Media/include","-DNXRT_LIBVPX_LIB=$Media/lib/vpx.lib",
     "-DNXRT_VORBIS_INCLUDE=$Media/include","-DNXRT_VORBIS_LIB=$Media/lib/vorbis.lib","-DNXRT_OGG_LIB=$Media/lib/ogg.lib")
-if ($Nasm) { $nxrtArgs += "-DNXRT_NASM=$Nasm" }
+if ($Nasm) { $nxrtArgs += "-DNXRT_NASM:FILEPATH=$($Nasm.Replace('\', '/'))" }
 if (!$VerifiedGenericRuntime) {
-    $fresh = @(Get-FreshCMakeArgument -BuildDir $generic -SourceDir "$nxrt/runtime")
+    $fresh = @(Get-FreshCMakeArgument -BuildDir $generic -SourceDir "$nxrt/runtime" -ExpectedNasm $Nasm)
     & cmake @fresh @nxrtArgs @common @vendorSources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-NativeToolchainStamp $generic
