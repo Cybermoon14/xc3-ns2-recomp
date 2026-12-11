@@ -2,6 +2,28 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.2.0-preview] — Graphics, Performance & Mod Compatibility Update
+
+### Performance
+- **Local VRAM mirroring for oversized GPU buffers (P3):** Decoupled device-local VRAM mirror chunks (`mirror_granule_mb = 128`, `mirror_max_bind_mb = 256`, `<= 8 MiB` upload slicing) from `32 MiB` host imports on GPUs with `>= 2048 MiB` mirror budget, eliminating PCIe host-RAM escapes for large vertex/storage bindings.
+- **Submission-local `cap_ensure()` memoization:** Added a 64-entry per-submission memo keyed by `(serial, generation, cap_id, first, last)` to cut replay bitmap overhead.
+- **NVN command recording & handle optimizations:** Added ABI-safe `thread_local` per-`CmdList` `hold()`/state deduplication (`[nvn] p3_rec_dedup`), stack-allocated handle drop buffer, and selective `x86-64-v3` host codegen on hot NVN translation units.
+- **Selective `/O2` hot lifted-shard compilation & CPU compatibility:** Public installations now compile the 25 ETW-hot lifted shards at `/O2` and the remaining 128 cold shards at `/O1`, with automatic `x86-64-v3` / `x86-64` host CPU detection. Optional local LLVM 19 PGO training tooling remains available (`scripts/train_r3_pgo.py`, `launcher/build_profile_variant.py`).
+- **Pipeline scheduling & memory polling:** Disabled unnecessary cold GPL background shader compilation by default (`[nvn] gpl_cold = 0`), persisted expensive (`>= 50 ms`) Vulkan graphics pipelines on orderly exit, combined replay observation/invalidation scans, and retained validated P1/P1.1 write-watch and `MultiPoolSnap` gains.
+
+### Graphics & NVIDIA Reconstruction
+- **Fixed native `1920×1080` & Dynamic resolution policies:** Restored fixed native `1920×1080` rendering alongside Dynamic resolution across the launcher, `F1` menu, and `F10` measured scene/output telemetry.
+- **Integrated NVIDIA DLSS / DLAA dependency manager:** Added official NVIDIA Streamline `2.14.16` acquisition, SHA-256 verification, repair, local ZIP import, rollback, and DLAA/Dynamic presets on the **Graphics** page with clean fallback to built-in TAAU.
+- **Shader integrity & NVN1 compatibility:** Protected the sealed `30,776`-entry base shader pack (`shader_pack_write = 0`), fixed sampler-cache identity on LOD bias changes, and added `gl_Position` `(x, y) -> (y, x)` FMA-order Z-prepass alignment for Switch 1 `NVN1` mod vertex shaders.
+
+### Mod Compatibility & Save Management
+- **Universal RomFS game mod management:** Separated **Game Mods** from **Controller Artwork**, adding loose-file and multi-archive ARH/ARD overrides, DLC routing, priority ordering, conflict detection, safe archive extraction, and Switch 1 `NVN1` shader conversion into a dedicated secondary mod shader cache.
+- **External save import & native migration:** Added automatic Switch/emulator save layout discovery, autosave (`bf3game00a.sav`) recognition, active-account UID mapping, native game save migration, and transactional backup/restore.
+
+### Installation, Migration & Launcher
+- **Transactional `v0.1.x -> v0.2.0-preview` runtime upgrade:** Existing installations can upgrade in place via **Upgrade Runtime to v0.2.0-preview** (or `backend.py upgrade-runtime`), reusing prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects, safely merging P3 defaults into `nxrt.ini`, and rolling back automatically on failure.
+- **Launcher vs. runtime version clarity:** Distinct Launcher, Runtime, and Game (`3.0.0`) versions across Home, Diagnostics, About, and receipts; `launcher+runtime` signed update manifest scope prevents older launchers from applying incomplete launcher-only updates.
+
 ## [0.1.2-preview] — Launcher and quality of life candidate
 
 - Check compatible published previews from the Updates page. Startup checks are optional.

@@ -90,13 +90,18 @@ python -B launcher/backend.py build-install <authorized-nup-or-dump> <install-di
 
 What the pipeline performs:
 - Authenticates Program ID `040074F013262001` (`3.0.0`) and all seven NSOs (`main`, `sdk`, `subsdk0`–`subsdk3`, `rtld`).
-- Lifts and compiles all 153 CPU shards (`/O1 -march=x86-64-v3`) plus the 16 SDK libjpeg-turbo NEON extra entries.
-- Compiles `NXRT` and links `xc3.exe` with `resources/windows/xc3.rc` (embedding `assets/branding/ouroboros.ico`).
+- Auto-detects host CPU ISA (`x86-64-v3` when AVX2/FMA/BMI2/F16C/LZCNT/MOVBE are present, otherwise safe `x86-64` fallback).
+- Lifts and compiles all 153 CPU shards (selective `/O2` on the 25 ETW-hot shards + `/O1` on the 128 cold shards) plus the 16 SDK libjpeg-turbo NEON extra entries.
+- Compiles `NXRT` and links `xc3.exe` with P1/P2/P3 performance optimizations (`OUROBOROS_P1_PERFORMANCE=ON`, `OUROBOROS_P3_PERFORMANCE=ON`, `OUROBOROS_SCENE_RESOLUTION=ON`) and `resources/windows/xc3.rc` (embedding `assets/branding/ouroboros.ico`).
 - Audits all `121,042` RELR relocations (`0` unhandled).
 - Extracts, translates, and validates the offline Vulkan 1.3 shader corpus (`30,776` required program pairs) and builds `shaders.preload.pack`.
 
-Re-running with the same installation directory and descriptor resumes from the last completed checkpoint. Pass `--stop-after-link` to stop after native linking without generating shaders.
+Re-running with the same installation directory and descriptor resumes from the last completed checkpoint. Pass `--stop-after-link` to stop after native linking without generating shaders. To upgrade an existing `v0.1.x` installation in place without re-extracting the NUP or regenerating shaders, run:
+
+```powershell
+python -B launcher/backend.py upgrade-runtime <install-dir> toolchain.local.json
+```
 
 ## 6. Optional Local LLVM PGO Variant (Experimental)
 
-To experiment with profile-guided optimization (`/O2` on the 25 hottest lifted shards) on top of a verified standard installation, see `launcher/build_profile_variant.py`, `scripts/build_lifted_r3.py`, and `scripts/train_r3_pgo.py`. Keep PGO builds separate from the standard installation until validated on your system.
+Game-derived `.profdata` profiles are not redistributed. To train and apply a local LLVM 19 PGO profile (`/O2` + `-fprofile-instr-use` on the 25 hottest lifted shards) on top of a verified standard installation, see `launcher/build_profile_variant.py`, `scripts/build_lifted_r3.py`, and `scripts/train_r3_pgo.py`. Keep PGO builds separate from the standard installation until validated on your system.
