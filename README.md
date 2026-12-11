@@ -18,7 +18,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.4-preview">Download Project Ouroboros v0.2.4-preview (Windows x64 Prerelease)</a></strong><br>
-  <sub><code>xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip</code> · Verify checksum against the release <code>SHA256SUMS.txt</code> · Fixes Issues #13 & #14 (Smart Updater reliability & Windows elevation) + all <code>v0.2.x</code> features</sub>
+  <sub><code>xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip</code> · Launcher <code>v0.2.4-preview</code> · Runtime <code>v0.2.0-preview</code> · Verify against release <code>SHA256SUMS.txt</code></sub>
 </p>
 
 <p align="center">
@@ -37,9 +37,26 @@
 
 ---
 
-## What's New in `v0.2.0-preview`
+## What's New in `v0.2.4-preview` (`v0.2.0`–`v0.2.4` Series)
 
-> **Graphics, Performance & Mod Compatibility Update** — The largest native runtime and launcher milestone since `v0.1.0-preview`.
+> **Current Public Prerelease:** Launcher `v0.2.4-preview` · Native Runtime `v0.2.0-preview` · Target Game `3.0.0`
+
+### Recent Reliability & Updater Improvements (`v0.2.1` → `v0.2.4`)
+- **Smart Updater reliability & Windows elevation (`v0.2.4-preview`, Issues [#13](https://github.com/Cybermoon14/xc3-ns2-recomp/issues/13) & [#14](https://github.com/Cybermoon14/xc3-ns2-recomp/issues/14)):**
+  - Persistent updater helper diagnostics written to `.ouroboros-update/helper.log` (with an **Open helper log** button on **Updates**).
+  - Asynchronous launcher-to-helper readiness handshake (`.ouroboros-update/helper.ready.json`) so the launcher stays open and reports actionable diagnostics if the helper fails to start.
+  - Win32 `ShellExecuteExW("runas")` fallback when `xc3-launcher.exe` requires elevation (`WinError 740` / `RUNASADMIN`), with explicit UAC-cancellation (`uac_cancelled`) handling and safe rollback without restart loops.
+  - Evidence-based launcher-root detection that safely preserves harmless leftover `save/` and `save_backups/` folders instead of falsely rejecting updates with `unsafe_destination`.
+- **Deterministic build timestamps & independent versioning (`v0.2.3-preview`, Issues [#11](https://github.com/Cybermoon14/xc3-ns2-recomp/issues/11) & [#12](https://github.com/Cybermoon14/xc3-ns2-recomp/issues/12)):**
+  - Deterministic ZIP timestamps and a pre-build timestamp safeguard prevent CMake/Ninja regeneration loops on systems whose clocks differ from archive timestamps.
+  - **Independent Launcher vs. Runtime versioning:** The launcher (`0.2.4-preview`) and native game runtime (`0.2.0-preview`) are tracked independently so launcher-only updates never falsely request a runtime recompilation.
+- **Automatic update notifications (`v0.2.2-preview`):**
+  - Non-blocking update checks on startup (enabled by default, configurable in **Updates**) display an inline update banner on **Home** when a newer signed release is available, while keeping downloads and installation strictly user-confirmed.
+- **NASM / `dav1d` Unicode path compatibility (`v0.2.1-preview`, Issue [#9](https://github.com/Cybermoon14/xc3-ns2-recomp/issues/9)):**
+  - Native Unicode-aware NASM compatibility shim, early assembly preflight, improved compiler diagnostics, and targeted CMake cache recovery while preserving `dav1d` assembly optimizations.
+
+### Core Runtime & Feature Milestone (`v0.2.0-preview`)
+> **Graphics, Performance & Mod Compatibility Update** — The largest native runtime and launcher milestone since `v0.1.0-preview`, included in full in `v0.2.4-preview`.
 
 ### Performance & Frame Pacing
 - **Significant CPU and GPU performance improvements:** Local VRAM mirroring for eligible oversized GPU buffers, submission-local `cap_ensure()` memoization, NVN command recording deduplication, reduced handle and write-watch overhead, disabled unnecessary cold GPL background shader compilation (`gpl_cold = 0`), and selective `/O2` optimization for the 25 hottest lifted CPU shards (with automatic `x86-64-v3` / `x86-64` host CPU selection).
@@ -66,7 +83,8 @@
 - **Safe save backup and restoration:** Transactional local backups before import and one-click restore.
 
 ### Existing-User Runtime Upgrade Support
-- **Upgrade in place from `v0.1.0`, `v0.1.1`, or `v0.1.2-preview`:** Because `v0.2.0-preview` updates the native `xc3.exe` runtime, the legacy `v0.1.2-preview` updater cannot apply it automatically as a launcher-only delta. Instead, download and extract the full `xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip` into a separate launcher folder, open `xc3-launcher.exe`, and click **Upgrade Runtime to v0.2.0-preview** — prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.
+- **Upgrade in place from `v0.1.0`, `v0.1.1`, or `v0.1.2-preview`:** Because the `v0.2.x` series updates the native `xc3.exe` runtime to `v0.2.0-preview`, the legacy `v0.1.2-preview` updater cannot apply it automatically as a launcher-only delta. Download and extract the full `xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip` into a separate launcher folder, open `xc3-launcher.exe`, and click **Upgrade Runtime to v0.2.0-preview** — prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.
+- **Already on `v0.2.0-preview` or newer?** Your compiled `v0.2.0-preview` runtime is already current — updating to launcher `v0.2.4-preview` does **not** recompile `xc3.exe`.
 
 ---
 
@@ -79,7 +97,7 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 - **Target game version:** `3.0.0` (Nintendo Switch 2 Edition)
 - **Program ID:** `040074F013262001`
 - **Platform:** Windows 10 / 11 (`x86-64`)
-- **Latest public release:** [`v0.2.0-preview` (Prerelease)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.0-preview) — *Graphics, Performance & Mod Compatibility Update* *(P3 runtime performance optimizations, selective `/O2` hot-shard compilation, fixed native `1920×1080` & dynamic resolution policies, integrated NVIDIA Streamline DLSS/DLAA dependency manager, universal RomFS game mod management with NVN1 shader conversion, external Switch/emulator save import & native migration, and transactional `v0.1.x -> v0.2.0-preview` runtime upgrades. Heavy combat drops, CPU-heavy areas, occasional stuttering, broader GPU/clean-host coverage, and full campaign playthrough remain open.)*
+- **Latest public release:** [`v0.2.4-preview` (Prerelease)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.4-preview) — **Launcher `0.2.4-preview` · Native Runtime `0.2.0-preview` · Game `3.0.0`** *(Includes all `v0.2.0-preview` P3 performance, graphics, NVIDIA DLSS/DLAA, universal RomFS mod, and save migration improvements, plus `v0.2.1`–`v0.2.4` fixes for Unicode NASM paths, automatic update notifications, deterministic build timestamps, independent launcher/runtime versioning, and Smart Updater reliability/Windows elevation. Heavy combat drops, CPU-heavy areas, occasional stuttering, Issue #10 investigation, broader GPU/clean-host coverage, and full campaign playthrough remain open.)*
 
 ---
 
@@ -102,7 +120,7 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 | Authorized plaintext NUP & extracted-dump installation | **Partial** | Preserves `v0.1.1` MSVC `14.44` / Clang `19.1.7` compatibility and transactional object caching; broader clean-host coverage remains open |
 | External Switch & emulator save import, migration & backup | **Implemented** | Automatic layout discovery, autosave recognition, active-account mapping, native game migration, and transactional backup/restore |
 | Multilingual launcher & F1 interface (5 languages) | **Implemented** | English (`en-US`) default; optional `zh-CN`, `ja-JP`, `pt-BR`, `es-ES` |
-| Integrated Smart Updater & transactional runtime migration | **Implemented** | RSA-3072 signed update manifests, launcher/runtime scope separation, and in-place `v0.1.x -> v0.2.0-preview` runtime upgrade with automatic rollback |
+| Integrated Smart Updater, auto-notifications & runtime migration | **Implemented** | RSA-3072 signed update manifests, automatic startup update notifications, independent launcher/runtime versioning, persistent `helper.log` & readiness handshake, `ShellExecuteExW` elevation fallback, and transactional rollback |
 | Steam library integration and direct game launching | **Implemented** | **Add to Steam** shortcut creation, shortcut repair, duplicate prevention, and verified `--steam-play` direct launch |
 | Preservation of existing installations, saves, settings, mods, and compatible caches | **Implemented** | Upgrades reuse prepared game data, saves, `nxrt.ini` / `controls.ini` (with safe P3 config merge), mods, controller prompts, verified shaders, and 128 cold CPU objects |
 | Full campaign & DLC playthrough compatibility | **Partial / Open** | Early chapters and tested areas verified; full campaign soak remains open |
@@ -131,15 +149,17 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 
 ## Download & Installation
 
-> **[Download Project Ouroboros v0.2.0-preview — Windows x64 Full Package (`xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip`)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.2.0-preview/xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip)**
-> Release page: [`v0.2.0-preview`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.0-preview) · Verify SHA-256 against [`SHA256SUMS.txt`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.2.0-preview/SHA256SUMS.txt)
+> **[Download Project Ouroboros v0.2.4-preview — Windows x64 Full Package (`xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip`)](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.2.4-preview/xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip)**
+> Release page: [`v0.2.4-preview`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.4-preview) · Verify SHA-256 against [`SHA256SUMS.txt`](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/download/v0.2.4-preview/SHA256SUMS.txt)
 
 > [!IMPORTANT]
-> **All users upgrading to `v0.2.0-preview` must download the full Windows x64 ZIP (`xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip`).** Because `v0.2.0-preview` includes substantial native runtime improvements (P3 performance, resolution policy, universal RomFS mods, and save migration), a launcher-only incremental update cannot upgrade the native `xc3.exe` runtime.
+> **Regular users performing a fresh installation or upgrading from `v0.1.x` should download the full Windows x64 ZIP (`xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip`), not the incremental launcher ZIP.**
+>
+> **Independent Launcher & Runtime Versioning:** Project Ouroboros tracks the **Launcher** (`v0.2.4-preview`), **Native Runtime** (`v0.2.0-preview`), and **Target Game** (`3.0.0`) independently. Launcher-only releases (`scope: "launcher"`, such as `v0.2.1`–`v0.2.4`) update only the launcher and never recompile your existing `v0.2.0-preview` `xc3.exe`.
 
 ### 1. First-Time Installation
 
-1. **Download and extract the full Windows x64 ZIP** (`xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip`) to a clean folder (for example, `C:\Games\ProjectOuroboros`).
+1. **Download and extract the full Windows x64 ZIP** (`xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip`) to a clean folder (for example, `C:\Games\ProjectOuroboros`). Unicode folder names are supported.
 2. **Open `xc3-launcher.exe`** (English by default; switchable across 5 languages under **Language**).
 3. **Select your authorized Xenoblade Chronicles 3 Switch 2 Edition `3.0.0` NUP** (`Select NUP`, or choose an authorized extracted `exefs + content` folder via `Select folder`).
 4. **Choose the installation destination** (~40 GiB free for NUP preparation, ~8 GiB free for an extracted dump).
@@ -148,20 +168,20 @@ Powered by a Vulkan and SDL3 runtime, the project aims to provide a polished PC 
 
 ### 2. Upgrading from `v0.1.0-preview`, `v0.1.1-preview`, or `v0.1.2-preview`
 
-Existing installations do **not** need to re-extract the NUP or regenerate shaders:
+Existing `v0.1.x` installations do **not** need to re-extract the NUP or regenerate shaders:
 
 1. **Close the game and your previous launcher.** Keep your existing prepared game folder, saves, mods, controller artwork, settings, and `_toolchain` directory in place.
-2. **Download and extract `xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip`** into a **separate portable launcher folder**.
+2. **Download and extract `xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip`** into a **separate portable launcher folder**.
 3. **Open the new `xc3-launcher.exe`** (it automatically reads your selected installation, or re-select it under **Installation**).
-4. **Click `Upgrade Runtime to v0.2.0-preview`** on **Home** (or run `python -B launcher/backend.py upgrade-runtime <install-dir> <toolchain.local.json>`).
+4. **Click `Upgrade Runtime to v0.2.0-preview`** on **Home** (or run `toolchain\python\python.exe -B launcher\backend.py upgrade-runtime "<install-dir>" "<install-dir>\_toolchain\toolchain.local.json"`).
    - Reuses prepared game data, saves, mods, controller prompts, verified `30,776`-entry shader pack, and all `128` compatible `/O1` cold CPU objects.
-   - Recompiles only the `25` hot CPU shards at `/O2`, builds and `--link-audit`s the new `v0.2.0-preview` runtime in staging, safely merges P3 defaults into `nxrt.ini` while preserving your settings, and activates atomically with automatic rollback if interrupted.
+   - Recompiles only the `25` hot CPU shards at `/O2`, builds and `--link-audit`s the `v0.2.0-preview` runtime in staging, safely merges P3 defaults into `nxrt.ini` while preserving your settings, and activates atomically with automatic rollback if interrupted.
 
-### 3. Future Compatible Updates (Updates Page)
+### 3. Updating from `v0.2.0-preview`–`v0.2.3-preview` & Future Signed Updates
 
-- Open the **Updates** page (or enable **Check for updates at startup**) to check GitHub releases without a GitHub account.
-- Future launcher-only updates (`scope: "launcher"`) verify an RSA-3072 signed manifest and apply transactionally with rollback.
-- Releases that change the native runtime (`scope: "launcher+runtime"`, such as `v0.2.0-preview`) are identified explicitly by the updater so the launcher never claims a runtime upgrade succeeded when `xc3.exe` has not been rebuilt. See [docs/UPDATING.md](docs/UPDATING.md).
+- **Automatic notifications & signed incremental updates:** The launcher checks GitHub Releases on startup (configurable under **Updates**) without a GitHub account and displays a banner on **Home** when an update is available. Clean `v0.2.3-preview` launchers can apply the signed `v0.2.4-preview` incremental package (~2.56 MB) directly from **Updates** without recompiling `xc3.exe`.
+- **If an older `v0.2.0`–`v0.2.3` launcher fails to self-update** (for example, `unsafe_destination` caused by a leftover `save/` folder in the launcher directory, or `RUNASADMIN` elevation): download and extract `xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip` into a separate launcher folder and point it at your existing game installation. Your game files, saves, mods, and `v0.2.0-preview` runtime remain untouched, and future launcher updates from `v0.2.4-preview` onward use the hardened updater.
+- **Runtime-scoped releases (`scope: "launcher+runtime"`):** Future releases that modify the native runtime will continue to be identified explicitly so the launcher never claims a runtime upgrade succeeded until `xc3.exe` is rebuilt. See [docs/UPDATING.md](docs/UPDATING.md).
 
 ### Bundled Toolchain & External Microsoft Dependencies
 
@@ -251,18 +271,20 @@ Keyboard and gamepad bindings are configurable through the launcher and `control
 
 ## Validation & Known Limitations
 
-- **Verified highlights in `v0.2.0-preview`:**
-  - **P3 runtime & title-screen performance recovery:** Local VRAM mirroring for eligible oversized GPU buffers, `cap_ensure()` submission memoization, NVN recording deduplication, disabled cold GPL background compile storms (`gpl_cold = 0`), and selective `/O2` compilation of the 25 hot lifted shards. Title-screen performance recovery was confirmed by the project owner on the reference i5-10400 + RTX 3060 system.
+- **Verified highlights (`v0.2.0`–`v0.2.4-preview`):**
+  - **P3 runtime & title-screen performance recovery (`v0.2.0-preview` runtime):** Local VRAM mirroring for eligible oversized GPU buffers, `cap_ensure()` submission memoization, NVN recording deduplication, disabled cold GPL background compile storms (`gpl_cold = 0`), and selective `/O2` compilation of the 25 hot lifted shards. Title-screen performance recovery was confirmed by the project owner on the reference i5-10400 + RTX 3060 system.
   - **Graphics, NVIDIA DLSS/DLAA & resolution policies:** Fixed native `1920×1080` and Dynamic resolution policies across launcher, `F1`, and `F10` telemetry; integrated official NVIDIA Streamline `2.14.16` dependency manager with SHA-256 verification, repair, local ZIP import, and TAAU fallback.
   - **Universal RomFS mods & external save compatibility:** Separate **Game Mods** and **Controller Artwork** management, multi-archive ARH/ARD overrides, Switch 1 `NVN1` shader conversion with `gl_Position` Z-prepass alignment, and external Switch/emulator save discovery, active-account mapping, native migration, and transactional backups.
+  - **Installation & Smart Updater hardening (`v0.2.1`–`v0.2.4-preview`):** Unicode NASM/`dav1d` path compatibility, automatic startup update notifications, deterministic build timestamps, independent launcher/runtime versioning, persistent `.ouroboros-update/helper.log` with readiness handshake, `ShellExecuteExW` elevation fallback, and safe legacy `save/` root handling *(external confirmation on Issues #13 & #14 pending)*.
   - **Preserved `v0.1.1` / `v0.1.2` reliability:** Clang `19.1.7` + MSVC `14.44` compatibility (BUG-001), Windows 8.3 short-path normalization (BUG-003), Steam shortcut creation/direct launching (BUG-004), and RSA-3072 signed update manifests.
 - **Known limitations (preview release):**
+  - **Open Issue [#10](https://github.com/Cybermoon14/xc3-ns2-recomp/issues/10) — Intermittent `VK_ERROR_DEVICE_LOST` / GPU freeze (under investigation, NOT yet fixed):** Some systems may experience a Vulkan device-lost freeze during extended gameplay when `p3_rec_dedup = 1` is active. **Temporary workaround:** open `nxrt.ini` in your game installation folder and set `p3_rec_dedup = 0` until a proper runtime fix is released. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
   - **Heavy combat & CPU-heavy areas:** Performance drops can still occur during heavy combat and in CPU-intensive open-world regions.
   - **Stuttering:** Occasional traversal or pipeline-compilation stuttering remains.
   - **Third-party mods:** Mod compatibility is not universal; some third-party Switch 1 outfit mods (such as Nia's custom cosplay during camera-proximity fading) may exhibit flickering or graphical incompatibilities.
   - **Local PGO not redistributed:** Game-derived LLVM PGO profiles are not distributed in public packages; clean installs build selective `/O2` on the 25 hot shards and provide optional local PGO training scripts.
-  - **Hardware & playthrough scope:** Performance varies with hardware and configuration. Full campaign and DLC playthrough validation, **AMD Radeon / Intel Arc GPUs**, **Bluetooth controllers**, Steam Input / Big Picture profiles, and broader clean-host coverage remain open.
-  - **Upcoming / not yet implemented:** Ultrawide aspect-ratio support, arbitrary custom internal resolution targets beyond Fixed `1080p` / Dynamic, keyboard-and-mouse gameplay controls, and cheats are not included in `v0.2.0-preview`.
+  - **Hardware & playthrough scope:** Performance varies with hardware and configuration. Full campaign and DLC playthrough validation, **AMD Radeon / Intel Arc GPUs**, **Bluetooth controllers**, Steam Input / Big Picture profiles, interactive UAC elevation confirmation on `RUNASADMIN` systems, and broader clean-host coverage remain open.
+  - **Upcoming / not yet implemented:** Ultrawide aspect-ratio support, arbitrary custom internal resolution targets beyond Fixed `1080p` / Dynamic, keyboard-and-mouse gameplay controls, and cheats are not included in `v0.2.4-preview`.
 - **Some in-game tutorial illustrations** still display original Nintendo controller diagrams even when Xbox or PlayStation overlays are active.
 - **External build toolchain required when compiling manually from source:** Users building outside the prepackaged release need MSVC/Windows SDK, LLVM (`clang-cl`), pinned upstream `NXRT`/`nxrecomp` checkouts, FFmpeg/codec libraries, and `SPIRV-Tools`.
 
@@ -270,11 +292,11 @@ Keyboard and gamepad bindings are configurable through the launcher and `control
 
 - [Quick Start Guide](docs/QUICKSTART.md) — Step-by-step installation and prerequisites
 - [Mods & Controller Artwork](docs/MODS.md) — Built-in mod manager and local prompt archive import
-- [Smart Updater & Migration](docs/UPDATING.md) — Migrating from `v0.1.0-preview`/`v0.1.1-preview`, signed updates, and recovery
+- [Smart Updater & Migration](docs/UPDATING.md) — Independent launcher/runtime versioning, signed updates, migration, and recovery
 - [Steam Integration](docs/STEAM.md) — Add to Steam, direct game launching, and shortcut backup
 - [Compatibility & Validation](docs/COMPATIBILITY.md) — Tested features, hardware scope, and open checks
-- [Troubleshooting](docs/TROUBLESHOOTING.md) — Common errors, Steam direct-launch logs, and diagnostics export
-- [Settings](docs/SETTINGS.md) · [Languages](docs/LANGUAGES.md) · [Building from Source](docs/BUILD.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — Common errors, Issue #10 temporary workaround, updater logs, and diagnostics export
+- [Settings](docs/SETTINGS.md) · [Languages](docs/LANGUAGES.md) · [Building from Source](docs/BUILD.md) · [Release Doc Sync Checklist](docs/DOCUMENTATION_SYNC_CHECKLIST.md)
 
 ---
 
