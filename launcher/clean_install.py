@@ -225,7 +225,11 @@ def restore_source_file(root, name, manifest):
         content = defaults.read_text(encoding="utf-8").rstrip()
         content += f"\n\n[nvn]\nshader_cache = {cache}\n"
         content += "gob_switch1 = 1\ntex_preupload = 1\nmultipool_snap = 1\nmultipool_strict_sync = 0\n"
-        content += "tex_prep_mb = 192\nmirror_valid_s = 20\nshader_preload_mb = 256\nshader_preload_threads = 2\n"
+        content += "tex_prep_mb = 192\nmirror_valid_s = 20\ngpl_cold = 0\n"
+        content += "mirror_granule_mb = 128\nmirror_max_bind_mb = 256\np3_rec_dedup = 1\n"
+        content += "mirror_capture = auto\nfront_face_mode = 0\nmirror_gfx_storage_writeback = 0\n"
+        content += "shader_preload_mb = 256\nshader_preload_threads = 2\n"
+        content += "mod_shader_cache = mods/game/shaders/spirv\nshader_pack_write = 0\nmod_vs_zprepass_align = 1\n"
         content += "\n[memory]\nvamm_lazy_commit = 1\n"
         payload = content.encode("utf-8")
     elif name == "controls.ini":
@@ -380,16 +384,30 @@ def verify_lifted_toolchain(tools, env, logs):
 
     source_root = Path(__file__).resolve().parents[1]
     linker = tools.get("LldLink", tools["ClangCl"].with_name("lld-link.exe"))
+    preflight_flags = []
+    skip_next = False
+    for flag in PUBLIC_SHARD_FLAGS:
+        if skip_next:
+            skip_next = False
+            continue
+        if flag == "--hot-opt":
+            skip_next = True
+            continue
+        preflight_flags.append(flag)
     result = subprocess.run([sys.executable, "-B", source_root / "scripts/build_lifted_r3.py",
                              "--preflight-only", "--clang-cl", tools["ClangCl"], "--lld-link", linker,
                              "--recomp-include", tools["Lifter"] / "include", "--out", logs,
-                             *PUBLIC_SHARD_FLAGS], cwd=source_root, env=env)
+                             *preflight_flags], cwd=source_root, env=env)
+    preflight_record = {}
+    try:
+        preflight_record = json.loads((logs / "compiler-preflight.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        preflight_record = {}
     if result.returncode:
-        try:
-            failure = json.loads((logs / "compiler-preflight.json").read_text(encoding="utf-8")).get("error")
-        except (OSError, ValueError):
-            failure = None
+        failure = preflight_record.get("error")
         raise ValueError(f"Lifted compiler preflight error: {failure or f'worker exit {result.returncode}'}.")
+    selected = preflight_record.get("selected_target") or "x86-64-v3"
+    return selected if selected in ("x86-64-v3", "x86-64") else "x86-64-v3"
 
 
 def link_toolchain_identity(tools, env):
@@ -440,7 +458,8 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     env = native_environment(tools, temp_dir=dest / ".tmp")
     print("Checking the portable compiler and linker with the lifted-code headers.", flush=True)
     backend.check_cancel()
-    verify_lifted_toolchain(tools, env, dest / "logs")
+    host_march = verify_lifted_toolchain(tools, env, dest / "logs")
+    print(f"Selected host CPU target: {host_march}", flush=True)
     toolchain_id = link_toolchain_identity(tools, env)
     print("[STAGE 1/6] Verify Game Data", flush=True)
     info=backend.validate(source)
@@ -551,7 +570,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     print("[STAGE 3/6] Prepare Native Code", flush=True)
     work("Lift and compile authorized CPU modules", [sys.executable, "-B", "-X", "utf8", source_root/"launcher"/CPU,
          "--exefs",exe_fs,"--backend",tools["Lifter"],"--out",cpu,"--clang-cl",tools["ClangCl"],"--manifest",manifest,
-         "--jobs",str(jobs)],
+         "--march",host_march,"--jobs",str(jobs)],
          [cpu_receipt, cpu/"module_table.inc"], dependencies=[manifest],
          tools_source=[source_root/"launcher"/CPU, source_root/"scripts/build_lifted_r3.py",
                        source_root/"tools/lift_profile.py",
@@ -561,6 +580,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
                    "-GraphicsSources",tools["Graphics"],"-Validator",tools["Validator"],"-ClangCl",tools["ClangCl"],
                    "-ExeFs",exe_fs,"-CpuOutput",cpu,"-Output",linked,"-Python",sys.executable,
+                   "-HostMarch", host_march,
                    "-ParallelJobs",str(native_jobs), "-ToolchainIdentity", toolchain_id,
                    "-LldLink", tools.get("LldLink", tools["ClangCl"].with_name("lld-link.exe")),
                    "-LlvmLib", tools.get("LlvmLib", tools["ClangCl"].with_name("llvm-lib.exe"))]
@@ -631,7 +651,8 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     candidate.write_text(header + "\n" + "\n".join(rows[key] for key in sorted(actual)) + "\n",
                          encoding="utf-8", newline="\n")
     candidate.replace(catalog)
-    result={"mode":"source-build","version":backend.VERSION,"program":backend.TITLE,
+    result={"mode":"source-build","version":backend.VERSION,"runtime_version":backend.RUNTIME_VERSION,
+            "runtime_profile":"p3-selective-o2","host_march":host_march,"program":backend.TITLE,
             "exe":str(compiled),"exe_sha256":backend.digest(compiled),"media":str(media),"media_sha256":media_hashes,
             "shader_pack":str(shaders/"shaders.preload.pack"),"shader_pack_sha256":corpus["pack_sha256"],
             "shader_catalog_sha256":digest(catalog),"relr_sha256":digest(audit/"relr.tsv"),
@@ -650,3 +671,374 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
     finally:
         candidate.unlink(missing_ok=True)
     return result
+
+
+# ==================== v0.1.x -> v0.2.0-preview RUNTIME MIGRATION ====================
+
+_INI_SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*(?:[;#].*)?$")
+_INI_ASSIGN = re.compile(r"^(\s*([^=;#]+?)\s*=\s*)(.*?)\s*(?:\s+[;#].*)?$")
+
+# Defaults added if absent; legacy_values replaced during v0.1.x -> v0.2.0 migration so old configs
+# cannot silently disable P3 improvements while still preserving explicit user preferences.
+P3_CONFIG_POLICY = (
+    # (section, key, default_value, legacy_values_to_upgrade)
+    ("ouroboros", "sdk_mutex_hle", "1", ()),
+    ("upscale", "render_quality", "native", ()),
+    ("upscale", "internal_resolution", "fixed_1080p", ()),
+    ("dlss", "upscaler", "taau", ()),
+    ("dlss", "frame_gen", "off", ()),
+    ("nvn", "gob_switch1", "1", ()),
+    ("nvn", "tex_preupload", "1", ()),
+    ("nvn", "multipool_snap", "1", ()),
+    ("nvn", "multipool_strict_sync", "0", ()),
+    ("nvn", "tex_prep_mb", "192", ()),
+    ("nvn", "mirror_valid_s", "20", ("120",)),
+    ("nvn", "gpl_cold", "0", ("1", "true")),
+    ("nvn", "mirror_granule_mb", "128", ("32",)),
+    ("nvn", "mirror_max_bind_mb", "256", ("64",)),
+    ("nvn", "p3_rec_dedup", "1", ()),
+    ("nvn", "mirror_capture", "auto", ()),
+    ("nvn", "front_face_mode", "0", ()),
+    ("nvn", "mirror_gfx_storage_writeback", "0", ()),
+    ("nvn", "shader_preload_mb", "256", ()),
+    ("nvn", "shader_preload_threads", "2", ()),
+    ("nvn", "mod_shader_cache", "mods/game/shaders/spirv", ()),
+    ("nvn", "shader_pack_write", "0", ("1", "true")),
+    ("nvn", "mod_vs_zprepass_align", "1", ()),
+    ("memory", "vamm_lazy_commit", "1", ()),
+    ("gfx", "vma_tex_pool", "1", ()),
+    ("gfx", "frames_in_flight", "2", ()),
+    ("media", "hwdec", "1", ()),
+    ("media", "hwdec_backend", "auto", ()),
+    ("am", "resolution", "1920x1080", ()),
+    ("fs", "mods", "mods/game/packages", ()),
+)
+
+
+def merge_nxrt_config(ini_path: Path, shader_cache: Path | None = None) -> dict[str, list[str]]:
+    """Safely merge required v0.2.0 / P3 runtime defaults into an existing nxrt.ini.
+
+    Preserves user language, upscaler, controller prompts, audio latency, DLSS/FSR paths,
+    mod ordering/disabled lists, and explicit resolution policies while ensuring missing
+    or obsolete pre-P3 keys cannot silently disable P3 improvements.
+    """
+    lines = ini_path.read_text(encoding="utf-8", errors="replace").splitlines() if ini_path.is_file() else []
+    added: list[str] = []
+    updated: list[str] = []
+
+    def locate(section: str, key: str) -> tuple[int, int, int]:
+        start, end, entry = -1, len(lines), -1
+        for idx, line in enumerate(lines):
+            sec_m = _INI_SECTION.match(line)
+            if sec_m:
+                if start >= 0:
+                    end = idx
+                    break
+                if sec_m.group(1).strip().lower() == section.lower():
+                    start = idx
+            elif start >= 0:
+                assign_m = _INI_ASSIGN.match(line)
+                if assign_m and assign_m.group(2).strip().lower() == key.lower():
+                    entry = idx
+        return start, end, entry
+
+    def apply_entry(section: str, key: str, value: str, legacy: tuple[str, ...]) -> None:
+        start, end, entry = locate(section, key)
+        if entry >= 0:
+            current_val = _INI_ASSIGN.match(lines[entry]).group(3).strip().lower()
+            if current_val in legacy:
+                lines[entry] = f"{key} = {value}"
+                updated.append(f"[{section}] {key}: {current_val} -> {value}")
+            return
+        replacement = f"{key} = {value}"
+        if start >= 0:
+            insert_at = end
+            while insert_at > start + 1 and not lines[insert_at - 1].strip():
+                insert_at -= 1
+            lines.insert(insert_at, replacement)
+        else:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines.extend([f"[{section}]", replacement])
+        added.append(f"[{section}] {key} = {value}")
+
+    if shader_cache is not None:
+        apply_entry("nvn", "shader_cache", str(shader_cache), ())
+    for section, key, default_val, legacy_vals in P3_CONFIG_POLICY:
+        apply_entry(section, key, default_val, legacy_vals)
+
+    payload = ("\n".join(lines).rstrip() + "\n").encode("utf-8")
+    with tempfile.NamedTemporaryFile(dir=ini_path.parent, prefix="." + ini_path.name, delete=False) as sink:
+        sink.write(payload)
+        sink.flush()
+        os.fsync(sink.fileno())
+        candidate = Path(sink.name)
+    try:
+        candidate.replace(ini_path)
+    finally:
+        candidate.unlink(missing_ok=True)
+    return {"added": added, "updated": updated}
+
+
+def _copy_file_atomic(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=dst.parent, prefix="." + dst.name, delete=False) as sink:
+        with src.open("rb") as reader:
+            shutil.copyfileobj(reader, sink, length=1024 * 1024)
+        sink.flush()
+        os.fsync(sink.fileno())
+        tmp = Path(sink.name)
+    try:
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def recover_runtime_upgrade(dest: Path) -> dict[str, object]:
+    """Restore backed-up installation files if a prior runtime upgrade was interrupted."""
+    dest = dest.resolve()
+    backup_dir = dest / ".runtime-upgrade-backup"
+    state_path = backup_dir / "state.json"
+    if not state_path.is_file():
+        return {"recovered": False}
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    restored = []
+    for rel, meta in state.get("files", {}).items():
+        saved = backup_dir / meta["backup_name"]
+        target = dest / rel
+        if saved.is_file():
+            _copy_file_atomic(saved, target)
+            restored.append(rel)
+    stage_dir = dest / ".runtime-upgrade-stage"
+    if stage_dir.is_dir():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    shutil.rmtree(backup_dir, ignore_errors=True)
+    return {"recovered": True, "restored": restored}
+
+
+def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, object]:
+    """Transactionally upgrade an existing v0.1.x source-build installation to v0.2.0-preview.
+
+    Reuses verified prepared game data, saves, mods, controller artwork, verified 30,776-entry
+    shader pack, and compatible /O1 cold CPU objects; recompiles only the 25 hot CPU shards at
+    /O2 + detected host march, builds & audits the new P3 runtime in staging, safely merges
+    nxrt.ini, and atomically activates with automatic rollback on any failure or cancellation.
+    """
+    dest, descriptor = dest.resolve(strict=True), descriptor.resolve(strict=True)
+    backend.check_idle()
+    tools = verify_toolchain(descriptor)
+    with lock_directory(dest):
+        if (dest / ".runtime-upgrade-backup/state.json").is_file():
+            print("Recovering an incomplete previous runtime upgrade before retrying...", flush=True)
+            recover_runtime_upgrade(dest)
+        marker_path = dest / backend.MARKER
+        if not marker_path.is_file():
+            raise ValueError("No existing installation marker (ouroboros-install.json) was found in this folder.")
+        info = json.loads(marker_path.read_text(encoding="utf-8"))
+        if info.get("mode") != "source-build":
+            raise ValueError("In-place runtime upgrade is supported only for standalone source-build installations.")
+        if info.get("version") != backend.VERSION or info.get("program") != backend.TITLE:
+            raise ValueError("Unsupported installation game version or program ID.")
+        previous_runtime = info.get("runtime_version") or "legacy-v0.1.x"
+
+        source_root = Path(__file__).resolve().parents[1]
+        env = native_environment(tools, temp_dir=dest / ".tmp")
+        print("[UPGRADE 1/4] Verifying toolchain, game data, and shader pack...", flush=True)
+        backend.check_cancel()
+        host_march = verify_lifted_toolchain(tools, env, dest / "logs")
+        toolchain_id = link_toolchain_identity(tools, env)
+
+        exefs = Path(info["exefs"]).resolve()
+        content = Path(info["content"]).resolve()
+        for name, wanted in backend.MODULES.items():
+            path = exefs / name
+            if not path.is_file() or digest(path) != wanted:
+                raise ValueError(f"Existing ExeFS verification failed for {name}. Re-select your game source to repair.")
+        pack = Path(info["shader_pack"]).resolve()
+        if not pack.is_file():
+            raise ValueError("Existing shader pack is missing; full installation repair is required.")
+        expected_pack_sha = info.get("shader_pack_sha256")
+        if expected_pack_sha and digest(pack) != expected_pack_sha:
+            raise ValueError("Existing shader pack failed SHA-256 verification; refusing to upgrade over corrupt shaders.")
+        catalog = shader_cache_path(pack) / "results.tsv"
+        if not catalog.is_file():
+            raise ValueError("Existing shader catalog (results.tsv) is missing.")
+        if info.get("shader_catalog_sha256") and digest(catalog) != info["shader_catalog_sha256"]:
+            raise ValueError("Existing shader catalog failed SHA-256 verification.")
+
+        # Backup critical live files BEFORE modifying anything so rollback is 100% deterministic.
+        backup_dir = dest / ".runtime-upgrade-backup"
+        stage_dir = dest / ".runtime-upgrade-stage"
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir)
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+
+        live_exe = Path(info["exe"]).resolve()
+        live_encoder = Path(info["encoder"]).resolve() if info.get("encoder") else (dest / "link/texture-tools/r8_bc7.dll").resolve()
+        backup_targets = [
+            backend.MARKER,
+            "nxrt.ini",
+            "controls.ini",
+            "relr.tsv",
+            "checkpoints.json",
+        ]
+        for extra in (live_exe, live_encoder, dest / "audit/relr.tsv"):
+            if extra.is_file() and extra.is_relative_to(dest):
+                backup_targets.append(extra.relative_to(dest).as_posix())
+
+        backup_records = {}
+        for idx, rel in enumerate(dict.fromkeys(backup_targets)):
+            src = dest / rel
+            if src.is_file():
+                bname = f"f{idx:02d}_{src.name}"
+                _copy_file_atomic(src, backup_dir / bname)
+                backup_records[rel] = {"backup_name": bname, "sha256": digest(src)}
+        atomically_write_json(backup_dir / "state.json", {
+            "state": "in_progress",
+            "previous_runtime_version": previous_runtime,
+            "target_runtime_version": backend.RUNTIME_VERSION,
+            "files": backup_records,
+        })
+
+        try:
+            audit = dest / "audit"
+            audit.mkdir(exist_ok=True)
+            from preflight import generate_manifest
+            manifest = audit / "module-map.csv"
+            generate_manifest(exefs, backend.MODULES, manifest)
+
+            cpu = dest / "cpu"
+            cpu.mkdir(exist_ok=True)
+            jobs = safe_compile_jobs()
+            native_jobs = safe_native_jobs()
+
+            print(f"[UPGRADE 2/4] Updating hot CPU modules ({host_march}, reusing verified cold objects)...", flush=True)
+            backend.check_cancel()
+            backend.check_idle()
+            cpu_cmd = [
+                sys.executable, "-B", "-X", "utf8", str(source_root / "launcher" / CPU),
+                "--exefs", str(exefs), "--backend", str(tools["Lifter"]), "--out", str(cpu),
+                "--clang-cl", str(tools["ClangCl"]), "--manifest", str(manifest),
+                "--march", host_march, "--jobs", str(jobs),
+            ]
+            res = subprocess.run(cpu_cmd, cwd=source_root, env=env)
+            if res.returncode != 0:
+                raise ValueError(f"Hot CPU shard upgrade failed with exit code {res.returncode}.")
+            cpu_manifest = json.loads((cpu / "objects/build_manifest.json").read_text(encoding="utf-8"))
+            if cpu_manifest.get("verified_objects") != 153 or cpu_manifest.get("failed_shards") != 0:
+                raise ValueError("Upgraded CPU object build_manifest did not verify all 153 objects.")
+
+            print("[UPGRADE 3/4] Compiling & auditing v0.2.0-preview P3 native runtime in staging...", flush=True)
+            backend.check_cancel()
+            backend.check_idle()
+            staged_link = stage_dir / "link"
+            staged_audit = stage_dir / "audit"
+            staged_audit.mkdir(parents=True, exist_ok=True)
+            native_args = [
+                str(tools["PowerShell"]), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                str(source_root / "launcher/build_native.ps1"),
+                "-NxrtCheckout", str(tools["Nxrt"]), "-Media", str(tools["Media"]),
+                "-GraphicsSources", str(tools["Graphics"]), "-Validator", str(tools["Validator"]),
+                "-ClangCl", str(tools["ClangCl"]), "-ExeFs", str(exefs), "-CpuOutput", str(cpu),
+                "-Output", str(staged_link), "-Python", sys.executable, "-HostMarch", host_march,
+                "-ParallelJobs", str(native_jobs), "-ToolchainIdentity", toolchain_id,
+                "-LldLink", str(tools.get("LldLink", tools["ClangCl"].with_name("lld-link.exe"))),
+                "-LlvmLib", str(tools.get("LlvmLib", tools["ClangCl"].with_name("llvm-lib.exe"))),
+            ]
+            existing_nxrt = dest / "link/nxrt"
+            if (existing_nxrt / "nxrt.lib").is_file() and (existing_nxrt / "nxrt_gfx.lib").is_file():
+                native_args.extend(["-VerifiedGenericRuntime", str(existing_nxrt)])
+            if "SdkBin" in tools:
+                native_args.extend(["-SdkBin", str(tools["SdkBin"])])
+            if "Nasm" in tools:
+                native_args.extend(["-Nasm", str(tools["Nasm"])])
+            if "Glslang" in tools:
+                native_args.extend(["-Glslang", str(tools["Glslang"])])
+            res = subprocess.run(native_args, cwd=source_root, env=env)
+            if res.returncode != 0:
+                raise ValueError(f"v0.2.0-preview runtime compilation failed with exit code {res.returncode}.")
+
+            staged_exe = staged_link / "native/xc3.exe"
+            staged_encoder = staged_link / "texture-tools/r8_bc7.dll"
+            if not staged_exe.is_file() or not staged_encoder.is_file():
+                raise ValueError("Staged v0.2.0-preview runtime build is incomplete.")
+
+            relr_cmd = [
+                sys.executable, "-B", str(source_root / "tools/m4_relocations.py"),
+                "--exefs", str(exefs), "--loader", str(tools["NsoReader"]), "--manifest", str(manifest),
+                "--output", str(staged_audit / "relr.tsv"), "--link-map", str(staged_audit / "link-map.csv"),
+            ]
+            res = subprocess.run(relr_cmd, cwd=source_root, env=env)
+            if res.returncode != 0:
+                raise ValueError(f"RELR audit failed with exit code {res.returncode}.")
+
+            audit_res = subprocess.run([str(staged_exe), str(exefs), str(content), "--link-audit"],
+                                       cwd=staged_audit, env=env)
+            if audit_res.returncode != 0 or not (staged_audit / "boot.log").is_file():
+                raise ValueError(f"New v0.2.0-preview executable failed --link-audit (exit {audit_res.returncode}).")
+
+            print("[UPGRADE 4/4] Merging configuration, activating runtime, and verifying integrity...", flush=True)
+            backend.check_cancel()
+            backend.check_idle()
+
+            live_native_dir = dest / "link/native"
+            live_tex_dir = dest / "link/texture-tools"
+            live_native_dir.mkdir(parents=True, exist_ok=True)
+            live_tex_dir.mkdir(parents=True, exist_ok=True)
+            final_exe = live_native_dir / "xc3.exe"
+            final_encoder = live_tex_dir / "r8_bc7.dll"
+            _copy_file_atomic(staged_exe, final_exe)
+            _copy_file_atomic(staged_encoder, final_encoder)
+            stage_overlay_font(live_native_dir, tools["Nxrt"])
+
+            media = dest / "media/bin"
+            media_hashes = stage_media(tools["Media"], media, backend.MEDIA)
+
+            _copy_file_atomic(staged_audit / "relr.tsv", audit / "relr.tsv")
+            _copy_file_atomic(staged_audit / "link-map.csv", audit / "link-map.csv")
+            _copy_file_atomic(staged_audit / "boot.log", audit / "boot.log")
+            _copy_file_atomic(staged_audit / "relr.tsv", dest / "relr.tsv")
+
+            merge_summary = merge_nxrt_config(dest / "nxrt.ini", shader_cache=shader_cache_path(pack))
+            if not (dest / "controls.ini").is_file():
+                restore_source_file(dest, "controls.ini", info)
+
+            updated_marker = dict(info)
+            updated_marker.update({
+                "mode": "source-build",
+                "version": backend.VERSION,
+                "runtime_version": backend.RUNTIME_VERSION,
+                "runtime_profile": "p3-selective-o2",
+                "host_march": host_march,
+                "migrated_from_runtime": previous_runtime,
+                "program": backend.TITLE,
+                "exe": str(final_exe),
+                "exe_sha256": digest(final_exe),
+                "media": str(media),
+                "media_sha256": media_hashes,
+                "shader_pack": str(pack),
+                "shader_pack_sha256": digest(pack),
+                "shader_catalog_sha256": digest(catalog),
+                "relr_sha256": digest(audit / "relr.tsv"),
+                "encoder": str(final_encoder),
+                "encoder_sha256": digest(final_encoder),
+                "exefs": str(exefs),
+                "content": str(content),
+            })
+            atomically_write_json(marker_path, updated_marker)
+
+            verified = backend.check_installation(dest, dest)
+            if verified.get("health") != "ready" or verified.get("failures"):
+                raise ValueError(f"Post-upgrade verification failed: {', '.join(verified.get('failures', []))}")
+
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            updated_marker["config_merge"] = merge_summary
+            return updated_marker
+        except BaseException:
+            print("Runtime upgrade interrupted or failed; rolling back to previous installation...", flush=True)
+            recover_runtime_upgrade(dest)
+            raise

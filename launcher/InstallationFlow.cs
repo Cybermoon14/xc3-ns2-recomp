@@ -54,6 +54,7 @@ public partial class MainWindow
     private DependencyStatus? depStatus;
     private bool depCheckBusy;
     private bool depAuthRequested;
+    private bool depAuthForUpgrade;
     private string lastInstallLogPath = "";
     private long? validatedResidentBytes;
     private string? validatedKind;
@@ -715,6 +716,7 @@ public partial class MainWindow
             if (needsDownload && !authorizedProvision)
             {
                 // Pause and request explicit user authorization BEFORE downloading external Microsoft packages!
+                depAuthForUpgrade = false;
                 depAuthRequested = true;
                 installCurrentOp = "Awaiting user authorization to download official Microsoft SDK/CRT components…";
                 Build();
@@ -773,6 +775,133 @@ public partial class MainWindow
             SetInstallError(installCurrentStage.Length > 0 ? installCurrentStage : "Install Game",
                 ex.Message, -1, ex.ToString(), ClassifyInstallError(ex.ToString(), -1, ex),
                 () => InstallGameAsync(authorizedProvision));
+        }
+        finally
+        {
+            installFlowActive = false;
+            StopElapsedTimer();
+            Build();
+        }
+    }
+
+    private bool IsLegacyRuntime(InstallMarker? marker) =>
+        marker != null
+        && string.Equals(marker.Mode, "source-build", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(marker.Runtime_Version, CurrentPackageVersion(), StringComparison.OrdinalIgnoreCase);
+
+    private string InstalledRuntimeLabel(InstallMarker? marker)
+    {
+        if (marker == null) return "Not installed";
+        if (!string.IsNullOrWhiteSpace(marker.Runtime_Version)) return $"v{marker.Runtime_Version}";
+        return string.Equals(marker.Mode, "source-build", StringComparison.OrdinalIgnoreCase)
+            ? "Legacy (< v0.2.0-preview)"
+            : marker.Mode;
+    }
+
+    private async Task UpgradeRuntimeAsync(bool authorizedProvision = false)
+    {
+        if (installFlowActive || operation != null)
+        {
+            Status("An installation or upgrade operation is already in progress.", error: false);
+            return;
+        }
+        if (AnyGame())
+        {
+            SetInstallError("Runtime Upgrade", "Xenoblade Chronicles 3 is currently running.", -1,
+                "Close xc3.exe before upgrading the native runtime.",
+                ClassifyInstallError("Close XC3"), () => UpgradeRuntimeAsync(authorizedProvision));
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        {
+            Status("Select an existing installation folder first.", error: true);
+            return;
+        }
+
+        destination = folder;
+        lastInstallError = null;
+        depAuthRequested = false;
+        installFlowActive = true;
+        try
+        {
+            AppendPersistentLog($"========== RUNTIME UPGRADE START ==========\nInstallation: {folder}\nTarget: v{CurrentPackageVersion()}");
+            installStageIndex = 1;
+            installCurrentStage = "Upgrade Runtime — Dependencies";
+            installCurrentOp = "Verifying portable toolchain and destination dependencies…";
+            installMeasurableProgress = null;
+            Build();
+
+            var deps = await CheckDependenciesAsync();
+            if (!string.IsNullOrWhiteSpace(deps.Error))
+            {
+                SetInstallError("Runtime Upgrade", deps.Error, -1, deps.Error,
+                    ClassifyInstallError(deps.Error), () => UpgradeRuntimeAsync(authorizedProvision));
+                return;
+            }
+            if (deps.MissingSystem.Count > 0)
+            {
+                var sysList = string.Join(", ", deps.MissingSystem);
+                SetInstallError("Missing System Prerequisites", $"Required tools are missing: {sysList}", -1,
+                    $"Missing tools: {sysList}\nRe-extract the complete preview ZIP so toolchain\\ is intact.",
+                    new ErrorDiagnostic("Missing Dependencies", "Re-extract the complete preview ZIP, then click Retry."),
+                    () => UpgradeRuntimeAsync(authorizedProvision));
+                return;
+            }
+
+            var toolchainPath = deps.ToolchainJson;
+            bool needsDownload = deps.MissingProvisionable.Count > 0;
+            bool needsLocalSetup = !deps.ReadyForNativeBuild || string.IsNullOrWhiteSpace(toolchainPath) || !File.Exists(toolchainPath);
+
+            if (needsDownload && !authorizedProvision)
+            {
+                depAuthForUpgrade = true;
+                depAuthRequested = true;
+                installCurrentOp = "Awaiting user authorization to download official Microsoft SDK/CRT components…";
+                Build();
+                Viewport.ScrollToTop();
+                return;
+            }
+
+            if (needsDownload || needsLocalSetup)
+            {
+                toolchainPath = await ProvisionDependenciesAsync(ResolveDepsRoot());
+                if (string.IsNullOrWhiteSpace(toolchainPath)) return;
+            }
+
+            installStageIndex = 2;
+            installCurrentStage = $"Upgrade Runtime to v{CurrentPackageVersion()}";
+            installCurrentOp = "Reusing verified game data, shaders, saves, mods & cold CPU objects; rebuilding hot shards and runtime…";
+            installMeasurableProgress = null;
+            Build();
+
+            var result = await Run("upgrade-runtime", folder, toolchainPath!);
+            if (result is null)
+            {
+                if (lastInstallError == null)
+                {
+                    SetInstallError("Runtime Upgrade", "Runtime upgrade did not complete (previous installation was restored).", -1,
+                        log.ToString(), ClassifyInstallError(log.ToString()), () => UpgradeRuntimeAsync(authorizedProvision: true));
+                }
+                return;
+            }
+
+            installStageIndex = 6;
+            installCurrentStage = $"Runtime Upgraded to v{CurrentPackageVersion()}";
+            installCurrentOp = "Verified v0.2.0-preview runtime activated; saves, mods, and shaders preserved.";
+            installMeasurableProgress = 100;
+            integrityFault = false;
+            lastInstallError = null;
+            depAuthRequested = false;
+            Store();
+            statusText = $"Runtime upgraded to v{CurrentPackageVersion()} — saves, mods, and shaders preserved.";
+            statusIsError = false;
+            AppendPersistentLog("========== RUNTIME UPGRADE SUCCEEDED ==========");
+            Go("Home");
+        }
+        catch (Exception ex)
+        {
+            SetInstallError("Runtime Upgrade", ex.Message, -1, ex.ToString(),
+                ClassifyInstallError(ex.ToString(), -1, ex), () => UpgradeRuntimeAsync(authorizedProvision));
         }
         finally
         {

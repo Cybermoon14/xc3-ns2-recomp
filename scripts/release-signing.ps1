@@ -5,9 +5,10 @@ param(
     [string]$Vault = 'M:\Ouroboros-Signing-Vault',
     [string]$PublicKey,
     [string]$Fingerprint,
-    [string]$Version = '0.1.2-preview',
+    [string]$Version = '0.2.0-preview',
+    [ValidateSet('Launcher','Runtime')][string]$Scope = 'Runtime',
     [string]$Baseline,
-    [string]$BaselineSha = '70c713c56682e18d6915b78cb0a756a74c7d1f4b0c45bbc7671346d83de6e041',
+    [string]$BaselineSha = 'c17a7c7a2c8993e87972310dda125dc2ee9b18cd3ab0850cc2049e4cbab22565',
     [string]$ReleaseDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -22,7 +23,7 @@ $assetTool = Join-Path $PSScriptRoot 'signing/release_assets.py'
 $ownerProject = Join-Path $PSScriptRoot 'signing/Ouroboros.Signing.csproj'
 $ownerTool = Join-Path $PSScriptRoot 'signing/bin/Release/net10.0-windows/Ouroboros.Signing.dll'
 if (!$PublicKey) { $PublicKey = Join-Path $project 'Signing/publisher-key.public.json' }
-if (!$Baseline) { $Baseline = Join-Path $project 'Releases/v0.1.1-preview/xc3-ns2-recomp-v0.1.1-preview-windows-x64.zip' }
+if (!$Baseline) { $Baseline = Join-Path $project 'Releases/v0.1.2-preview-final/xc3-ns2-recomp-v0.1.2-preview-windows-x64.zip' }
 if (!$ReleaseDirectory) { $ReleaseDirectory = Join-Path $project "Releases/v$Version-signed" }
 $releaseRoot = [IO.Path]::GetFullPath((Join-Path $project 'Releases'))
 $ReleaseDirectory = [IO.Path]::GetFullPath($ReleaseDirectory)
@@ -87,8 +88,8 @@ switch ($Action) {
             $manifest = Join-Path $ReleaseDirectory 'ouroboros-update-v1.json'
             & $python -I -B launcher/package_public.py $launcher (Join-Path $stage 'export') $full --portable-toolchain $portable --version $Version
             if ($LASTEXITCODE -ne 0) { throw 'Full portable package verification failed.' }
-            & $python -I -B launcher/package_qol.py $Baseline $full $delta $manifest --baseline-sha $BaselineSha
-            if ($LASTEXITCODE -ne 0) { throw 'Incremental package verification failed.' }
+            & $python -I -B launcher/package_qol.py $Baseline $full $delta $manifest --baseline-sha $BaselineSha --scope ($Scope.ToLowerInvariant())
+            if ($LASTEXITCODE -ne 0) { throw 'Update manifest verification failed.' }
             Invoke-Assets preflight @common
             Write-Output 'Unsigned production-trust candidate prepared locally. The owner must authorize signing.'
         } finally {

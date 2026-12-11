@@ -22,7 +22,7 @@ BEGIN
             VALUE "InternalName", "xc3\0"
             VALUE "OriginalFilename", "xc3.exe\0"
             VALUE "ProductName", "Project Ouroboros — XC3 NS2 Recomp\0"
-            VALUE "ProductVersion", "0.2.0\0"
+            VALUE "ProductVersion", "0.2.0-preview\0"
         END
     END
     BLOCK "VarFileInfo"

@@ -165,6 +165,10 @@ def discover(root, fetcher=U.fetch, keys=None):
         raw, signature = (fetcher(U.asset_url(tag, name)) for name in (U.MANIFEST, U.SIGNATURE))
         U.authenticate(raw, signature, trust)
         data = U.manifest(raw, tag)
+        if data["compatibility"].get("scope") == U.RUNTIME_COMPAT_SCOPE:
+            info["code"] = "runtime_migration_required"
+            info["migration"] = data["compatibility"]
+            return info
         for item in U.select_assets(data, current, assets):
             try:
                 operations(root_owner(root), item)
@@ -287,6 +291,8 @@ def prepare(root, tag, name, expected, cancel, emit, fetcher=U.fetch, opener=U.u
         raw, sig = (fetcher(U.asset_url(tag, item)) for item in (U.MANIFEST, U.SIGNATURE))
         U.authenticate(raw, sig, keys)
         data = U.manifest(raw, tag)
+        if data["compatibility"].get("scope") == U.RUNTIME_COMPAT_SCOPE:
+            raise U.UpdateError("runtime_migration_required", "This release updates the native runtime and requires extracting the full package")
         asset = next((item for item in U.select_assets(data, installed(journal.root), info["assets"])
                       if item["name"] == name and item["sha256"] == expected), None)
         if asset is None:

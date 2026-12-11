@@ -22,6 +22,7 @@ from win_process import ProcessEnumerationError, is_process_running
 TITLE = "040074f013262001"
 UPGRADE = "010074f013263009"
 VERSION = "3.0.0"
+RUNTIME_VERSION = "0.2.0-preview"
 ARH_SHA256 = "cb60bc0cd3e7b273a560646d3c4f9e3db75d2711909949b57fc09ebdcd2d459f"
 BASELINE = "1a0e171faa2dc496b771ee2dd2f9c392a130590dae5cc838ea471e4f47d7b1b2"
 MODULES = {name: bytes.fromhex(value).hex() for name, value in {
@@ -374,7 +375,11 @@ def check_installation(root,release,repair=False):
             temp.write_text(text,encoding="utf-8")
         temp.replace(path)
         repairs.append(name)
-    return {"health":"repair_required" if failures else "ready","failures":failures,"repaired":repairs}
+    runtime_ver = info.get("runtime_version") or "legacy-v0.1.x"
+    upgrade_available = info.get("mode") == "source-build" and runtime_ver != RUNTIME_VERSION
+    return {"health":"repair_required" if failures else "ready","failures":failures,"repaired":repairs,
+            "runtime_version":runtime_ver,"target_runtime_version":RUNTIME_VERSION,
+            "runtime_upgrade_available":upgrade_available}
 
 
 def export_diagnostics(root,path):
@@ -410,6 +415,27 @@ def clean_install(source,destination,toolchain,stop_after_link=False):
     return clean_install.install_from_source(source,destination,toolchain,sys.modules[__name__],stop_after_link)
 
 
+def upgrade_runtime(installation,toolchain):
+    import clean_install
+    return clean_install.upgrade_installation(installation,toolchain,sys.modules[__name__])
+
+
+def runtime_status(installation):
+    root=managed(installation,MARKER)
+    info=json.loads((root/MARKER).read_text(encoding="utf-8"))
+    runtime_ver=info.get("runtime_version") or "legacy-v0.1.x"
+    return {
+        "mode": info.get("mode"),
+        "game_version": info.get("version"),
+        "runtime_version": runtime_ver,
+        "target_runtime_version": RUNTIME_VERSION,
+        "runtime_profile": info.get("runtime_profile") or "legacy",
+        "host_march": info.get("host_march") or "unknown",
+        "upgrade_available": info.get("mode") == "source-build" and runtime_ver != RUNTIME_VERSION,
+        "pending_recovery": (root / ".runtime-upgrade-backup/state.json").is_file(),
+    }
+
+
 def verify_toolchain(descriptor):
     import clean_install
     tools = clean_install.verify_toolchain(descriptor.resolve(strict=True))
@@ -428,6 +454,8 @@ def main():
         "validate":("source",),"prepare":("source","destination"),
         "install":("source","destination","release","media","shaders"),
         "build-install":("source","destination","toolchain"),
+        "upgrade-runtime":("installation","toolchain"),
+        "runtime-status":("installation",),
         "verify-toolchain":("toolchain",),
         "artwork":("installation","archive","encoder"),
         "saves":("installation","operation","selection"),
@@ -456,7 +484,8 @@ def main():
     ns=cli.parse_args()
     try:
         values={k:v for k,v in vars(ns).items() if k not in ("action","cancel")}
-        run={"validate":validate,"prepare":prepare,"install":install,"build-install":clean_install,"verify-toolchain":verify_toolchain,"artwork":import_art,
+        run={"validate":validate,"prepare":prepare,"install":install,"build-install":clean_install,
+             "upgrade-runtime":upgrade_runtime,"runtime-status":runtime_status,"verify-toolchain":verify_toolchain,"artwork":import_art,
              "saves":lambda root,op,selection:manage_saves(managed(root,MARKER),op,selection),
              "remove-artwork":lambda root,profile:remove_artwork(managed(root,MARKER),profile),
              "verify":check_installation,"repair":lambda root,release:check_installation(root,release,repair=True),
@@ -479,7 +508,7 @@ def main():
         global cancellation
         cancellation=ns.cancel
         check_cancel()
-        if ns.action in ("prepare","install","build-install","artwork","remove-artwork","saves","repair",
+        if ns.action in ("prepare","install","build-install","upgrade-runtime","artwork","remove-artwork","saves","repair",
                          "mod-import","mod-toggle","mod-reorder","mod-remove","mod-repair",
                          "save-import","save-restore"):
             check_idle()

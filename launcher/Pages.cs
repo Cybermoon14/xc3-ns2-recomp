@@ -421,6 +421,30 @@ public partial class MainWindow
             strip.Children.Add(tileBorder);
         }
         Page.Children.Add(strip);
+        if (IsLegacyRuntime(marker))
+        {
+            var migStack = new StackPanel();
+            migStack.Children.Add(new TextBlock
+            {
+                Text = $"Runtime Upgrade Available  ·  Installed {InstalledRuntimeLabel(marker)}  →  v{CurrentPackageVersion()}",
+                FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("WarmAccentBrush"),
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            migStack.Children.Add(new TextBlock
+            {
+                Text = "This installation is still running an earlier native runtime. Upgrade in place to activate v0.2.0-preview P3 performance, fixed 1080p policy, and config defaults. Prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.",
+                FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+            var upgradeBtn = ActionButton($"Upgrade Runtime to v{CurrentPackageVersion()}", async () =>
+            {
+                Go("Installation");
+                await UpgradeRuntimeAsync(authorizedProvision: false);
+            }, "HeroPlayButtonStyle", Icons.Refresh);
+            upgradeBtn.IsEnabled = Editable && !installFlowActive;
+            migStack.Children.Add(upgradeBtn);
+            Page.Children.Add(MakeCard(migStack, elevated: true, margin: new Thickness(0, 12, 0, 0)));
+        }
         AddHomeIntegrations();
     }
 
@@ -585,7 +609,9 @@ public partial class MainWindow
             }
 
             var authBtns = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            var goAuth = ActionButtonAsync("Authorize & Install Dependencies", () => InstallGameAsync(authorizedProvision: true), "PrimaryButtonStyle", Icons.Check);
+            var goAuth = ActionButtonAsync("Authorize & Install Dependencies",
+                () => depAuthForUpgrade ? UpgradeRuntimeAsync(authorizedProvision: true) : InstallGameAsync(authorizedProvision: true),
+                "PrimaryButtonStyle", Icons.Check);
             goAuth.IsEnabled = !busy;
             authBtns.Children.Add(goAuth);
             authBtns.Children.Add(ActionButton("Cancel", () => { depAuthRequested = false; Build(); }, "GhostButtonStyle"));
@@ -2839,7 +2865,8 @@ public partial class MainWindow
 
         var instCard = MakeKeyValCard("Installation", Icons.NavGeometry("Installation"),
             ("Health", T(Health)),
-            ("Program / Version", marker != null ? $"{marker.Program} · v{marker.Version} ({marker.Mode})" : "Not installed"),
+            ("Launcher / Runtime", $"v{CurrentPackageVersion()}  /  {InstalledRuntimeLabel(marker)}"),
+            ("Game Version", marker != null ? $"{marker.Program} · v{marker.Version} ({marker.Mode})" : "Not installed"),
             ("Disk Headroom", freeDisk),
             ("Exe SHA-256", marker != null ? marker.Exe_Sha256[..Math.Min(24, marker.Exe_Sha256.Length)] + "..." : "—"));
 
@@ -2944,7 +2971,7 @@ public partial class MainWindow
         });
         brandStack.Children.Add(new TextBlock
         {
-            Text = "Native Windows x86-64 static recompilation targeting Xenoblade Chronicles 3 Nintendo Switch 2 Edition (v3.0.0) · Launcher v0.2.0",
+            Text = $"Native Windows x86-64 static recompilation targeting Xenoblade Chronicles 3 Nintendo Switch 2 Edition (v3.0.0) · Launcher v{CurrentPackageVersion()}",
             FontSize = 13, Foreground = ResBrush("TextSecondaryBrush"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 6)
         });
         brandStack.Children.Add(new TextBlock

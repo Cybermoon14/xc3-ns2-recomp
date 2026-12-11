@@ -26,7 +26,7 @@ public sealed record LauncherState(string Folder, string? UiLanguage = null, Dat
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalPreferences { get; init; }
 }
-public sealed record InstallMarker(string Mode, string Version, string Program, string Exe, string Exe_Sha256, string Media, string Shader_Pack, string Exefs, string Content, string? Encoder = null);
+public sealed record InstallMarker(string Mode, string Version, string Program, string Exe, string Exe_Sha256, string Media, string Shader_Pack, string Exefs, string Content, string? Encoder = null, string? Runtime_Version = null, string? Runtime_Profile = null, string? Host_March = null);
 
 public partial class MainWindow : Window
 {
@@ -645,6 +645,7 @@ public partial class MainWindow : Window
         var marker = Installed();
         SidebarStatus.Text = healthText;
         SidebarDot.Fill = HealthAccent;
+        SidebarVersion.Text = $"Launcher v{CurrentPackageVersion()}  ·  Win x64";
         TitleStatusText.Text = marker != null && Ready ? $"{healthText}  ·  {marker.Version}" : healthText;
         TitleStatusDot.Fill = HealthAccent;
 

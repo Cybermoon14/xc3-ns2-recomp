@@ -8,7 +8,8 @@
     <RootNamespace>Ouroboros</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.0</Version>
+    <Version>0.2.0-preview</Version>
+    <InformationalVersion>0.2.0-preview</InformationalVersion>
     <Product>Project Ouroboros — XC3 NS2 Recomp</Product>
     <Description>Native Windows x64 Launcher for Xenoblade Chronicles 3 Nintendo Switch 2 Edition</Description>
     <ApplicationIcon>..\assets\branding\ouroboros.ico</ApplicationIcon>

@@ -105,6 +105,8 @@ public partial class MainWindow
         ["bad_signature"] = "The update signature could not be verified.",
         ["incorrect_hash"] = "The downloaded update did not match its verified hash.",
         ["different_base"] = "The update does not match this launcher. Use the official full package.",
+        ["incompatible_update"] = "This update requires extracting the full release package and upgrading the runtime.",
+        ["runtime_migration_required"] = "This release updates the native runtime. Download and extract the full package, then click Upgrade Runtime (saves, mods, game data, and shaders are preserved).",
         ["downgrade_blocked"] = "An older or equal version cannot replace this launcher.",
         ["insufficient_space"] = "Free more space on the launcher drive and try again.",
         ["game_running"] = "Close the game before updating.",
@@ -133,7 +135,7 @@ public partial class MainWindow
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("launcher_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.1.2-preview" : "0.1.2-preview";
+            ? version.GetString() ?? "0.2.0-preview" : "0.2.0-preview";
     }
 
     private TextBlock QolText(string text) => new()

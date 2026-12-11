@@ -139,7 +139,44 @@ def inspect_release(directory, baseline, baseline_sha, fingerprint):
     if not isinstance(top, dict) or not isinstance(top.get("version"), str) or not top["version"].startswith("v"):
         raise ValueError("The manifest must identify a release tag.")
     data = U.manifest(raw, top["version"])
+    scope = data["compatibility"]["scope"]
     files = {asset["kind"]: asset for asset in data["assets"]}
+    if scope == U.RUNTIME_COMPAT_SCOPE:
+        if len(data["assets"]) != 1 or set(files) != {"full"}:
+            raise ValueError("Expected exactly one full ZIP for a launcher+runtime release.")
+        expected = {"full": FULL_NAME.format(tag=data["version"])}
+        asset = files["full"]
+        path = U.child(directory, asset["name"])
+        if asset["name"] != expected["full"] or path.stat().st_size != asset["size"] or U.digest(path) != asset["sha256"]:
+            raise ValueError("The full payload failed its signed size or SHA-256 check.")
+        with zipfile.ZipFile(baseline) as previous, zipfile.ZipFile(directory / expected["full"]) as archive:
+            _, previous_version = build_version(previous.read("BUILD_INFO.json"))
+            build, target_version = build_version(archive.read("BUILD_INFO.json"))
+            if (data["version"] != f"v{target_version}" or build.get("source_commit") != data["source_commit"]
+                    or build.get("production_signing_configured") is not True
+                    or U.version_key(previous_version) >= U.version_key(target_version)):
+                raise ValueError("Wrong source version, missing production trust, or attempted downgrade.")
+            if asset["from"] != [f"v{previous_version}"]:
+                raise ValueError("The signed asset route disagrees on the baseline version.")
+            checked_key = require_key(embedded_keys(archive.read(WORKER)), fingerprint)
+            if embedded_keys((ROOT / WORKER).read_bytes()) != embedded_keys(archive.read(WORKER)):
+                raise ValueError("Source and packaged trust maps differ.")
+            new = index(archive)
+            for name, _, _ in new.values():
+                if Path(name).suffix.casefold() in {".pk8", ".pfx", ".p12", ".pvk"}:
+                    raise ValueError(f"The full portable ZIP contains a private key container: {name}")
+                if not name.startswith("toolchain/"):
+                    reject_new_private(name, archive.read(name))
+            internal = archive.read("SHA256SUMS.txt").decode("utf-8").splitlines()
+            declared = dict()
+            for line in internal:
+                identity, name = line.split("  ", 1)
+                if name in declared:
+                    raise ValueError("Duplicate packaged checksum entry.")
+                declared[name] = identity
+            if declared != {name: digest for name, _, digest in new.values() if name != "SHA256SUMS.txt"}:
+                raise ValueError("The full portable ZIP internal checksum list is inconsistent.")
+        return raw, data, checked_key, [expected["full"]]
     if len(data["assets"]) != 2 or set(files) != {"full", "incremental"}:
         raise ValueError("Expected exactly one full ZIP and one launcher delta ZIP.")
     expected = {"full": FULL_NAME.format(tag=data["version"]), "incremental": DELTA_NAME.format(tag=data["version"])}

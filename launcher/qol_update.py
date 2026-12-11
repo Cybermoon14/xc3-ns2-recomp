@@ -23,7 +23,9 @@ API = f"https://api.github.com/repos/{REPO}/releases"
 RELEASES = f"https://github.com/{REPO}/releases"
 MANIFEST = "ouroboros-update-v1.json"
 SIGNATURE = "ouroboros-update-v1.sig"
-UPDATER = "0.1.2-preview"
+UPDATER = "0.2.0-preview"
+LAUNCHER_COMPAT = {"scope": "launcher", "migrations": [], "invalidates": [], "rollback": "copy-before-replace"}
+RUNTIME_COMPAT_SCOPE = "launcher+runtime"
 TRUSTED_KEYS = {
     'ouroboros-43d15f7e6d803843131bc680': ('w/aussvGQ6beov0aKx5VX0OibS3VsYVSMpfAN5vUuEc1HJpHYODuS4cchgoINemx9sa2sMr/GP1XGnA+LKLae9d2VOQhj40iKwdJmKSW/O2UAUHPiZhjXAg12RsL0JYAFoXzxzd8aZT7U6oyBOjnkJx5OjaenVeE+b+3Bz9oHaEisPT8wOOJUCCMd22k3np3mnQAtPN7d7wU/38mMchllJQAI4BiKWA4kV70z9HNp+Ao0tSMJauWPVpO3gwZK/l9gZYhpSRon0n3VduKXtvDHZpL8Z2AE9ndnBdh5WeUzinDOqxPANUrvmDRPsir6HlhjOfUr41dKzIhXV1GFaGy2VvhOGqdKDRG7OJN/ZtJ39wuaHMLlptd2iw+82/4UrhVLmF7C+jw3p+NK7Rh9a9FbNYwAezuMAJX/RYETON8t4ERGEAqbi3CmLAekrZTY6WIlETP9vG3+wcJOX2kF8x8Z5mfDBnZmaf8YkqU/8hmSqFmLpsHVN17OhANrFobldU1', 'AQAB'),
 }
@@ -299,17 +301,33 @@ def manifest(raw, tag):
     version_key(tag)
     if version_key(data["min_updater"]) > version_key(UPDATER):
         raise UpdateError("incompatible_update", "A newer updater is required")
-    if data["compatibility"] != {"scope": "launcher", "migrations": [], "invalidates": [], "rollback": "copy-before-replace"}:
+    compat = data["compatibility"]
+    is_launcher_scope = compat == LAUNCHER_COMPAT
+    is_runtime_scope = (
+        isinstance(compat, dict)
+        and set(compat) == {"scope", "migrations", "invalidates", "rollback"}
+        and compat["scope"] == RUNTIME_COMPAT_SCOPE
+        and isinstance(compat["migrations"], list)
+        and bool(compat["migrations"])
+        and all(isinstance(m, str) and m for m in compat["migrations"])
+        and isinstance(compat["invalidates"], list)
+        and all(isinstance(i, str) and i for i in compat["invalidates"])
+        and compat["rollback"] in ("backup-and-restore", "copy-before-replace")
+    )
+    if not is_launcher_scope and not is_runtime_scope:
         raise UpdateError("incompatible_update", "This update requires a manual installation or migration")
     if not isinstance(data["assets"], list) or not 1 <= len(data["assets"]) <= 12:
         raise UpdateError("invalid_manifest", "Invalid update asset count")
+    if is_runtime_scope and len(data["assets"]) != 1:
+        raise UpdateError("invalid_manifest", "Runtime migration manifests must list only the full package")
     used = set()
     for asset in data["assets"]:
         if not isinstance(asset, dict) or set(asset) != {"name", "kind", "from", "size", "sha256", "files"}:
             raise UpdateError("invalid_manifest", "Invalid update asset")
         name = safe_path(asset["name"])
+        allowed_kinds = ("full",) if is_runtime_scope else ("incremental", "full")
         if ("/" in name or not name.lower().endswith(".zip") or name.lower() in used or
-            asset["kind"] not in ("incremental", "full") or not bounded_size(asset["size"]) or
+            asset["kind"] not in allowed_kinds or not bounded_size(asset["size"]) or
             not hash_value(asset["sha256"])):
             raise UpdateError("invalid_manifest", "Invalid asset identity")
         used.add(name.lower())
@@ -318,6 +336,10 @@ def manifest(raw, tag):
         base = [version_key(value) for value in asset["from"]]
         if len(set(base)) != len(base) or any(value >= version_key(tag) for value in base):
             raise UpdateError("invalid_manifest", "Invalid version ordering")
+        if is_runtime_scope:
+            if asset["files"] != []:
+                raise UpdateError("invalid_manifest", "Runtime migration assets must not list launcher-only delta files")
+            continue
         if not isinstance(asset["files"], list) or not 1 <= len(asset["files"]) <= 2048:
             raise UpdateError("invalid_manifest", "Invalid managed file count")
         seen = set()

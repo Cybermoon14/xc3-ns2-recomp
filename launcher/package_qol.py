@@ -74,10 +74,63 @@ def author(old, full, incremental, output, expected_old):
                       "full_bytes": full.stat().st_size, "signed": False}))
 
 
+def author_runtime(old, full, output, expected_old):
+    """Author a signed-ready runtime-migration manifest (full ZIP only, no launcher-only delta)."""
+    old = U.canonical(old)
+    full = U.canonical(full)
+    output = U.canonical(output)
+    if U.digest(old) != expected_old:
+        raise ValueError("Published baseline checksum differs")
+    with zipfile.ZipFile(old) as baseline, zipfile.ZipFile(full) as candidate:
+        base_info = U.parse(baseline.read("BUILD_INFO.json"))
+        release_info = U.parse(candidate.read("BUILD_INFO.json"))
+        if U.version_key(base_info["launcher_version"]) >= U.version_key(release_info["launcher_version"]):
+            raise ValueError("Target release version must be newer than the baseline")
+    data = {
+        "schema": 1,
+        "version": "v" + release_info["launcher_version"],
+        "platform": "windows-x64",
+        "source_commit": release_info["source_commit"],
+        "min_updater": release_info["launcher_version"],
+        "compatibility": {
+            "scope": "launcher+runtime",
+            "migrations": ["runtime-rebuild-v0.2.0", "config-merge-v0.2.0"],
+            "invalidates": ["native-runtime", "hot-cpu-shards"],
+            "rollback": "backup-and-restore",
+        },
+        "assets": [
+            {
+                "name": full.name,
+                "kind": "full",
+                "from": ["v" + base_info["launcher_version"]],
+                "size": full.stat().st_size,
+                "sha256": U.digest(full),
+                "files": [],
+            }
+        ],
+    }
+    raw = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    U.manifest(raw, data["version"])
+    with output.open("xb") as stream:
+        stream.write(raw)
+    print(json.dumps({
+        "version": data["version"],
+        "scope": "launcher+runtime",
+        "full_bytes": full.stat().st_size,
+        "signed": False,
+    }))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for param in ("old", "full", "incremental", "manifest"):
-        parser.add_argument(param, type=Path)
+    parser.add_argument("old", type=Path)
+    parser.add_argument("full", type=Path)
+    parser.add_argument("incremental", type=Path)
+    parser.add_argument("manifest", type=Path)
     parser.add_argument("--baseline-sha", required=True)
+    parser.add_argument("--scope", choices=("launcher", "runtime"), default="launcher")
     args = parser.parse_args()
-    author(args.old, args.full, args.incremental, args.manifest, args.baseline_sha)
+    if args.scope == "runtime":
+        author_runtime(args.old, args.full, args.manifest, args.baseline_sha)
+    else:
+        author(args.old, args.full, args.incremental, args.manifest, args.baseline_sha)
