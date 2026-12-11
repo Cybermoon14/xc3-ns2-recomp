@@ -405,11 +405,43 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     set(xc3_replay_tu "${p1_replay_tu}")
     set(xc3_pool_tu "${p1_pool_tu}")
     set(xc3_ww_tu "${p1_ww_tu}")
-    target_sources(xc3 PRIVATE
-      "${vendor}/runtime/src/gfx/nvn/api_cmd_state.cpp"
-      "${vendor}/runtime/src/gfx/nvn/api_cmdbuf.cpp"
-      "${vendor}/runtime/src/gfx/nvn/nvn_objects.cpp"
-    )
+    option(OUROBOROS_P3_PERFORMANCE "Enable P3 large-bind VRAM mirroring and NVN command recording optimizations" ON)
+    if(OUROBOROS_P3_PERFORMANCE)
+      set(p3_patch "${workspace}/tools/patch_p3_performance.py")
+      set(p3_out "${CMAKE_CURRENT_BINARY_DIR}/p3_perf")
+      set(p3_pool_tu "${p3_out}/nvn_gpu_pool_p3.cpp")
+      set(p3_cmdbuf_tu "${p3_out}/api_cmdbuf_p3.cpp")
+      set(p3_cmdstate_tu "${p3_out}/api_cmd_state_p3.cpp")
+      set(p3_handles_tu "${p3_out}/nvn_cmd_handles_p3.cpp")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${p3_patch}")
+      execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -B "${p3_patch}"
+                --pool-in "${xc3_pool_tu}" --pool-out "${p3_pool_tu}"
+                --cmdbuf-in "${vendor}/runtime/src/gfx/nvn/api_cmdbuf.cpp" --cmdbuf-out "${p3_cmdbuf_tu}"
+                --cmdstate-in "${vendor}/runtime/src/gfx/nvn/api_cmd_state.cpp" --cmdstate-out "${p3_cmdstate_tu}"
+                --handles-in "${vendor}/runtime/src/gfx/nvn/nvn_cmd_handles.cpp" --handles-out "${p3_handles_tu}"
+        RESULT_VARIABLE p3_rc
+      )
+      if(NOT p3_rc EQUAL 0)
+        message(FATAL_ERROR "patch_p3_performance.py failed with rc=${p3_rc}")
+      endif()
+      set(xc3_pool_tu "${p3_pool_tu}")
+      target_sources(xc3 PRIVATE
+        "${p3_cmdstate_tu}"
+        "${p3_cmdbuf_tu}"
+        "${p3_handles_tu}"
+        "${vendor}/runtime/src/gfx/nvn/api_cmd_work.cpp"
+        "${vendor}/runtime/src/gfx/nvn/nvn_gpu.cpp"
+        "${vendor}/runtime/src/gfx/nvn/nvn_objects.cpp"
+      )
+      target_compile_definitions(xc3 PRIVATE OUROBOROS_P3_PERFORMANCE=1)
+    else()
+      target_sources(xc3 PRIVATE
+        "${vendor}/runtime/src/gfx/nvn/api_cmd_state.cpp"
+        "${vendor}/runtime/src/gfx/nvn/api_cmdbuf.cpp"
+        "${vendor}/runtime/src/gfx/nvn/nvn_objects.cpp"
+      )
+    endif()
     if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       target_compile_options(xc3 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/clang:-march=x86-64-v3>)
     endif()

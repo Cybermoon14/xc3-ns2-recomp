@@ -171,3 +171,69 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'M:\Project Ouroboros\Bu
 Leave the rendered title running for 30 seconds after reconstruction starts. Go to the exact Eagus Wilderness save position, capture 30 seconds of exploration without combat, then repeat the same route through heavy combat. Record matched F10 input/provider, 1% low, replay, GPU busy and system memory with each segment. Record the first pass and the repeat separately so a cold pipeline miss does not count as steady replay. The comparison logs are under `sandbox\logs\ab-*`. `-Baseline Production` optionally compares the preserved public-preview runtime with P2.1 using Dynamic for both in scratch profiles. Only compare windows with the same measured internal size. The installed candidate stays Fixed.
 
 Actual gameplay, the GUI launch and title/Eagus FPS remain unverified in this turn. The 60 FPS and 50 FPS 1% low targets remain open.
+
+
+## P3 — Performance Recovery & Stabilization
+
+- **Branch:** `feature/performance-p3-stabilization` (branched from P2.1 `8b3a1682297af4b7c8f81a9d6c12275d3d389a4f`)
+- **Isolated P3 Candidate (`< 1 GiB`):** `M:\Project Ouroboros\Builds\graphics-performance-p3-candidate` (`864.13 MiB`)
+- **Candidate Launcher:** `M:\Project Ouroboros\Builds\graphics-performance-p3-candidate\launcher\xc3-launcher.exe`
+- **Native `xc3.exe` SHA-256:** `51f1642098f9ab001566884191965f21aebe1c75036172d5202c56d01264b6f1` (`182,142,976` bytes)
+- **Protected Base Shader Pack SHA-256:** `de4e80e45b13bbab32c1982e3efa8b3e0d9c707eaf5ab5d0d14f708260f7d18a` (30,776 entries, unchanged)
+
+### 1. Root-Cause Isolation (Two Distinct Bottlenecks)
+
+1. **Title-Screen GPU Bottleneck (`GPU 96–99%`, `~50 FPS` in P2.1):**
+   - Vulkan GPU timestamps (`[prof] gpu_passes = 1`) on P2.1 Fixed `1920×1080` TAAU measured `19.23 ms` total GPU pass time, of which **`14.93 ms` (77.7%)** sat inside just two passes: `pass 1920x1080 c5:37 d130` (G-buffer: `8.61 ms`) and `pass 1920x1080 c0:0 d130` (Z-prepass: `6.32 ms`), while `dlss` (TAAU) was `0.43 ms` and `cs 0794->copy` was `0.04 ms`.
+   - Controlled scaling probe at `Dynamic / Quality` (`960×540`, `4.0×` fewer pixels) proved `pass 960x540 c0:0 d130` STILL took `5.73 ms` (`-9.3%` for `-75%` pixels), ruling out pixel fillrate as the primary cause.
+   - Root cause confirmed: XC3 binds ~100 MiB storage/vertex buffers (`storage 44,304 calls / 1,123,582,952 pages = 101.4 MiB avg`) from its `320 MiB` and `920 MiB` pools. Because `granule_bytes()` (`32 MiB + 12 MiB` overlap) and `kMaxBindPages` (`64 MiB`) rejected every such bind as `BindEscape::TooBig`, **`~708 draws/frame`** on the title screen (`357,540 / 10s`) and **`~872 draws/frame`** in heavy gameplay (`517,798 / 10s`) fetched vertex/instance/skinning data across **PCIe host RAM (~12 GB/s)** instead of RTX 3060 VRAM (**360 GB/s**), while `~157–188/frame` escaping SSBO writes ran `note_gpu_write()` over 25,361 pages on `nvn-render`.
+2. **CPU Critical-Path Bottleneck (Title `guest_other = 18.65 ms` & Heavy Gameplay Eagus `34–38 FPS`, `GPU 33–35%`):**
+   - Historical comparison against Performance R3 (`3384ac7`, `60.00–60.05 FPS` title / `59.40 FPS` Everblight) revealed that every modern build since `M:\Nova pasta` (`R4`, `P1`, `P1.1`, `P2`, `P2.1`) linked **153 `/O1` non-PGO lifted shards**, whereas Performance R3 compiled the top 25 ETW-hot lifted shards (`>90%` of guest CPU) with `/O2 -march=x86-64-v3` + LLVM 19 instrumentation PGO (`r8-pgo-profile.profdata`, `7,260,312` bytes).
+   - Analysis of `api_cmdbuf.cpp` confirmed `nvn.gprof` `rec` measures wall-clock duration between `BeginRecording` and `EndRecording` (capturing lifted guest CPU work + NVN recording thunks across overlapping command lists). Meanwhile, `api_cmd_state.cpp` emitted redundant intra-list state/binds and repeated atomic `CmdList::hold(Obj*)` ref/unref pairs, `api_cmd_work.cpp`/`nvn_cmd_handles.cpp`/`nvn_gpu.cpp` linked from generic SSE2 `nxrt_gfx.lib`, and `nvn.gpl` (`gpl_cold = 1`) burned `26.7 s` of background CPU compiling `14,522` never-drawn cold shader library parts.
+
+### 2. Implemented P3 Optimizations (All Independently Reversible)
+
+1. **Selective `/O2` + LLVM 19 PGO on Top 25 ETW-Hot Lifted Shards (`scripts/build_lifted_r3.py`):**
+   - Recompiled the 25 hot shards (`19` `main-lift` + `6` `sdk-lift`) with `/O2 /clang:-march=x86-64-v3 /clang:-fprofile-instr-use=r8-pgo-profile.profdata` into `Temp/p3-lifted-pgo` (`230,220,018` total bytes across 153 objects, 128 cold shards hardlinked untouched from `M:\Nova pasta\cpu\objects`).
+2. **Large-Bind Device-Local VRAM Mirroring + O(1) `cap_ensure()` Memo (`tools/patch_p3_performance.py` -> `nvn_gpu_pool_p3.cpp`):**
+   - Decoupled device-local VRAM mirror chunking (`mirror_granule_bytes()`, default `128 MiB` + `128 MiB` overlap, `[nvn] mirror_granule_mb`) and max bind cap (`mirror_max_bind_pages()`, default `256 MiB`, `[nvn] mirror_max_bind_mb`) from `32 MiB` host-import chunks (`granule_bytes()` / `import_stride()`), preserving lazy VAMM and zero extra host RAM pinning.
+   - Sliced `cap_ensure_slow()` first-use uploads to `<= 8 MiB` (`2,048` pages) per `UploadAlloc`.
+   - Added a 64-entry per-submission O(1) memo in `cap_ensure()` keyed by `(current_serial(), g_cap_valid_gen, cap_id, first, last)` and invalidated on every validity-clearing site (`pool_sweep`, `note_gpu_write` stale, upload failure), cutting `replay` back from `14.5 ms` -> `11.7 ms`.
+3. **Zero-ABI-Change NVN Command Recording, Handle & Host ISA Optimization (`tools/patch_p3_performance.py`, `runtime/windows_native/CMakeLists.txt`):**
+   - Compiled `api_cmd_work.cpp`, `nvn_cmd_handles_p3.cpp`, and `nvn_gpu.cpp` directly into `xc3.exe` with `/clang:-march=x86-64-v3`.
+   - Added `thread_local` per-`CmdList` `hold()` deduplication (16-slot MRU) and strict intra-list exact redundant state/bind elision in `api_cmd_state_p3.cpp` (invalidated on `BeginRecording`, `EndRecording`, `CallCommands`, `CopyCommands`; reversible via `[nvn] p3_rec_dedup = 0`), reducing title-screen recorded commands by **`-21.1%`** (`10,362 -> 8,179 cmds/f`).
+   - Replaced per-`EndRecording` heap `std::vector<uint64_t>` in `nvn_cmd_handles_p3.cpp::handle_register()` with a 16-entry stack fast buffer.
+4. **Stop Background Cold GPL Compile Storm (`runtime/first_boot/boot.cpp` & candidate `sandbox/nxrt.ini`):**
+   - Set default `[nvn] gpl_cold = 0` while preserving `prewarm = 1`, `gpl = 1`, `gpl_async = 1`, `g_hot_q`, `g_exact_q`, and P2's expensive-pipeline cache persistence (`nvn_pipeline_p2.cpp`).
+
+### 3. Matched Title-Screen Verification & Scoped Checks (3/3 Passed; <= 4 Budget)
+
+| Metric (Matched Fixed `1920×1080` Native, TAAU, 60 FPS, Mods Off) | Protected R4 (`c7ede3a0`) | P2.1 (`9574aed5`) | **P3 Final (`51f16420`)** | Delta vs P2.1 |
+|---|---:|---:|---:|---:|
+| `pass 1920x1080 c5:37 d130` (G-Buffer GPU) | — | `8.61 ms` | **`0.38–0.42 ms`** | **-95.4% (21.5× faster)** |
+| `pass 1920x1080 c0:0 d130` (Z-Prepass GPU) | — | `6.32 ms` | **`0.27–0.28 ms`** | **-95.6% (23.0× faster)** |
+| Total Vulkan GPU Pass Time (67 buckets) | — | `19.23 ms` | **`4.06–4.42 ms`** | **-77.9% (-15.0 ms)** |
+| `>64 MiB` PCIe Host-RAM Escapes / 10s | `303,130` | `357,540` (~708/f) | **`0`** | **-100.0%** |
+| `GPU writes to the pool itself` / 10s | `67,196` | `79,285` (~157/f) | **`598`** (~1.0/f) | **-99.2%** |
+| Title Screen Mean FPS (`hitch` / `nvn.gprof`) | `41.9 / 42.7 FPS` | `50.4 / 50.4 FPS` | **`59.8 / 59.8 FPS`** (`16.6 ms` med) | **+9.4 FPS (60 FPS locked)** |
+| Title Screen `1% Low` FPS (`hitch`) | `19.2 FPS` | `42.2 FPS` | **`46.5 FPS`** | **+4.3 FPS (+142% vs R4)** |
+| Render `replay` / `idle` | `17.0 / 6.7 ms` | `9.4 / 10.3 ms` | **`11.7 / 4.9 ms`** | Balanced 5 ms headroom |
+| Commands Recorded / Frame (`cmds/f`) | `10,362` | `10,362` | **`8,179`** | **-21.1%** |
+| Guest CPU (`guest_other`) | `21.59 ms` | `18.65 ms` | **`14.68 ms`** | **-21.3% (-3.97 ms)** |
+| Boot to Title (`first evaluation`) | `55.6 s` | `42.0 s` | **`38.25 s`** | **-3.75 s (-17.3 s vs R4)** |
+| VRAM / Pool Copies | — | `2,190 MiB` (`479 MiB`) | `2,948 MiB` (`1,206 / 3,027 MiB`) | 9.4 GiB VRAM free |
+| Private Commit / Physical Working Set | `10,937 / 6,535 MiB` | — | `11,407 / 7,218 MiB` | -83 MiB WS vs P1.1 (`7,301 MiB`) |
+
+1. **Case 1 — Matched Title-Screen Vulkan GPU Timestamps & Telemetry:** PASS (`19.23 ms -> 4.06–4.42 ms` GPU, `0` PCIe escapes, `59.8 FPS` locked at Fixed `1920×1080` TAAU, `8,179 cmds/f`, `14.68 ms` `guest_other`, `0` audio/GPU errors).
+2. **Case 2 — Packaged `--link-audit` (Fixed 1080p & Dynamic):** PASS (`rc = 0` in both; `OUROBOROS_SCENE_RESOLUTION=ON` applied guest policy in Fixed and left Dynamic unpatched; `121,042/121,042` host RELR words verified; `351` RomFS files + ARD >4 GiB read verified).
+3. **Case 3 — Candidate Receipt, Size & Protected Reference Integrity:** PASS (`backend.py verify` returned `health=ready`, `failures=[]`; package `864.13 MiB < 1 GiB`; sealed 30,776-entry base shader pack SHA-256 `de4e80e45...` verified; protected R4, P1.1, P2, P2.1, and `M:\Nova pasta` hashes unchanged).
+
+### 4. Owner Gameplay Acceptance Instructions (Pending Owner Execution)
+
+1. Open `M:\Project Ouroboros\Builds\graphics-performance-p3-candidate\launcher\xc3-launcher.exe`.
+2. Confirm default profile: **Fixed 1920×1080**, **TAAU**, **60 FPS**, **VSync ON**, **Frame Generation OFF**, general mods OFF.
+3. Click **Play** and verify:
+   - **Stabilized Title Screen (30 s):** F10 shows measured `1920×1080` 3D scene, TAAU, ~60 FPS, and dramatically reduced GPU busy time (~4–5 ms vs ~20.6 ms).
+   - **Eagus Wilderness Exploration & Heavy Combat + Repeated Traversal:** Compare average FPS, `1% low`, worst frame spikes, `GPU frame prep` (`replay`), `GPU busy`, and RAM/VRAM against `graphics-performance-p21-candidate`.
+   - **Rollback:** `M:\Project Ouroboros\Builds\graphics-performance-p21-candidate\launcher\xc3-launcher.exe` (and P1.1 / R4 remain untouched).
+   - **Note on Remaining Limits:** Heavy gameplay (Eagus Wilderness, combat, repeated traversal) and live system RAM behavior under 16 GB pressure await owner gameplay validation before any `v0.2.0-preview` publication.

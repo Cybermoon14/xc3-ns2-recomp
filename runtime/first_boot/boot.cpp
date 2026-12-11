@@ -452,6 +452,7 @@ int run(const std::filesystem::path& exefs, const std::filesystem::path& content
     set_default("nvn", "present_ahead", "auto");
     set_default("nvn", "mirror_gfx_storage_writeback", "0");
     set_default("nvn", "mirror_valid_s", "20");
+    set_default("nvn", "gpl_cold", "0");
     milestone("initialized XC2 nxrt", 1);
     NXLOG_I("ouroboros", "nvn profile: gob_switch1=%d front_face_mode=%lld mirror_capture=%s xfb_fix=%d",
             nxrt::config_get_bool("nvn", "gob_switch1", false) ? 1 : 0,
