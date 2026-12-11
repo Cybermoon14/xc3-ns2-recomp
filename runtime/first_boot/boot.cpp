@@ -484,6 +484,12 @@ int run(const std::filesystem::path& exefs, const std::filesystem::path& content
 #ifdef OUROBOROS_SCENE_RESOLUTION
     // Decide the guest policy before the renderer can cache its attachment scales.
     ouroboros::scene_resolution::apply_guest_policy(*main);
+    if (audit_only && ouroboros::scene_resolution::fixed_requested() &&
+        !ouroboros::scene_resolution::fixed_applied())
+        throw std::runtime_error("fixed 1080p scene policy was requested but did not apply");
+#else
+    if (audit_only && nxrt::config_get_str("upscale", "internal_resolution", "dynamic") == "fixed_1080p")
+        throw std::runtime_error("fixed 1080p scene policy is missing from this executable");
 #endif
 #ifdef OUROBOROS_VULKAN
     if (!audit_only) {

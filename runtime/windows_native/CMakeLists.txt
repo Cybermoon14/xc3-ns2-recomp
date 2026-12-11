@@ -256,7 +256,7 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
       "${dependencies}/imgui" "${dependencies}/sdl3/include")
     target_compile_definitions(xc3 PRIVATE OUROBOROS_R3_TEMPORAL=1)
   endif()
-  option(OUROBOROS_SCENE_RESOLUTION "Enable XC3 scene-resolution telemetry and the 1080p comparison request" OFF)
+  option(OUROBOROS_SCENE_RESOLUTION "Enable XC3 scene-resolution policy and telemetry" ${OUROBOROS_R3_TEMPORAL})
   if(OUROBOROS_SCENE_RESOLUTION)
     if(NOT OUROBOROS_R3_TEMPORAL)
       message(FATAL_ERROR "The XC3 scene-resolution adapter requires OUROBOROS_R3_TEMPORAL")
