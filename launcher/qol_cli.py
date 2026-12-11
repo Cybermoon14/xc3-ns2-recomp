@@ -24,8 +24,12 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("args", nargs="*")
     args = parser.parse_args()
+    helper_log = None
     try:
         root = release.canonical(args.root)
+        if args.command in ("apply", "recover"):
+            helper_log = transaction.HelperLogger(root / transaction.LOCAL)
+            helper_log.write(f"cli start command={args.command} pid={os.getpid()} args={args.args}")
         if args.command == "check":
             result = transaction.discover(root)
         elif args.command == "status":
@@ -46,12 +50,18 @@ def main():
             result = steam.steam_accounts()
         else:
             result = steam.change(root, *args.args)
+        if helper_log is not None:
+            helper_log.write(f"cli done command={args.command} result_state={result.get('state') or result.get('code')}")
         emit(result)
     except release.UpdateError as exc:
+        if helper_log is not None:
+            helper_log.write(f"cli UpdateError code={exc.code} detail={exc.detail}")
         emit({"code": exc.code, "detail": exc.detail})
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
-        emit({"code": "operation_failed", "detail": type(exc).__name__,
-              "error_code": getattr(exc, "winerror", None) or getattr(exc, "errno", None)})
+        err_code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+        if helper_log is not None:
+            helper_log.write(f"cli {type(exc).__name__} error_code={err_code}: {exc}")
+        emit({"code": "operation_failed", "detail": type(exc).__name__, "error_code": err_code})
 
 
 if __name__ == "__main__":

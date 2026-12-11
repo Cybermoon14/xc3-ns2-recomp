@@ -5,10 +5,10 @@ param(
     [string]$Vault = 'M:\Ouroboros-Signing-Vault',
     [string]$PublicKey,
     [string]$Fingerprint,
-    [string]$Version = '0.2.3-preview',
+    [string]$Version = '0.2.4-preview',
     [ValidateSet('Launcher','Runtime')][string]$Scope = 'Launcher',
     [string]$Baseline,
-    [string]$BaselineSha = 'e0dbd3b5e65a2b74db2d1b0457026e2b9ded42b50ed6f347feb8c97987f8ba06',
+    [string]$BaselineSha = 'eb19a9a3e953aa80640c1f6432ba4a71b7052634241afa0ac47a394625f04352',
     [string]$ReleaseDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +23,7 @@ $assetTool = Join-Path $PSScriptRoot 'signing/release_assets.py'
 $ownerProject = Join-Path $PSScriptRoot 'signing/Ouroboros.Signing.csproj'
 $ownerTool = Join-Path $PSScriptRoot 'signing/bin/Release/net10.0-windows/Ouroboros.Signing.dll'
 if (!$PublicKey) { $PublicKey = Join-Path $project 'Signing/publisher-key.public.json' }
-if (!$Baseline) { $Baseline = Join-Path $project 'Releases/v0.2.2-preview-final/xc3-ns2-recomp-v0.2.2-preview-windows-x64.zip' }
+if (!$Baseline) { $Baseline = Join-Path $project 'Releases/v0.2.3-preview-final/xc3-ns2-recomp-v0.2.3-preview-windows-x64.zip' }
 if (!$ReleaseDirectory) { $ReleaseDirectory = Join-Path $project "Releases/v$Version-signed" }
 $releaseRoot = [IO.Path]::GetFullPath((Join-Path $project 'Releases'))
 $ReleaseDirectory = [IO.Path]::GetFullPath($ReleaseDirectory)

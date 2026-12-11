@@ -80,6 +80,9 @@ internal static class QolWorker
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? fallback : fallback;
 
+    internal static string HelperLogPath => Path.Combine(Base, JournalFolder, "helper.log");
+    internal static string HelperReadyPath => Path.Combine(Base, JournalFolder, "helper.ready.json");
+
     internal static void Acknowledge(string token) =>
         RuntimeConfig.AtomicText(Path.Combine(Base, JournalFolder, "ack.json"), JsonSerializer.Serialize(new { token }));
 }
@@ -92,6 +95,7 @@ public partial class MainWindow
     private string steamCode = "";
     private string steamSummary = "";
     private string updateCode = "";
+    private string updateDetail = "";
     private string lastUpdateCheck = "";
     private bool autoCheckUpdates, startingAfterUpdate;
     private bool? autoCheckUpdatesExplicit;
@@ -121,7 +125,12 @@ public partial class MainWindow
         ["unsigned_release"] = "This release has no signed update. Use the official release page.",
         ["bad_signature"] = "The update signature could not be verified.",
         ["incorrect_hash"] = "The downloaded update did not match its verified hash.",
-        ["different_base"] = "The update does not match this launcher. Use the official full package.",
+        ["different_base"] = "A managed launcher file differs from the official release. Restore the official package to update safely.",
+        ["unsafe_destination"] = "The launcher folder cannot be updated safely because it contains active game installation files.",
+        ["uac_cancelled"] = "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.",
+        ["restart_failed"] = "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.",
+        ["helper_failed"] = "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.",
+        ["helper_timeout"] = "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log.",
         ["incompatible_update"] = "This update requires extracting the full release package and upgrading the runtime.",
         ["runtime_migration_required"] = "This release updates the native runtime. Download and extract the full package, then click Upgrade Runtime (saves, mods, game data, and shaders are preserved).",
         ["downgrade_blocked"] = "An older or equal version cannot replace this launcher.",
@@ -152,7 +161,7 @@ public partial class MainWindow
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("launcher_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.2.3-preview" : "0.2.3-preview";
+            ? version.GetString() ?? "0.2.4-preview" : "0.2.4-preview";
     }
 
     private string CurrentRuntimeVersion()
@@ -294,6 +303,7 @@ public partial class MainWindow
             }
             updateInfo = result;
             updateCode = code;
+            updateDetail = QolWorker.Text(result, "detail");
             if (updateCode is "available" or "up_to_date" or "no_release" or "signing_unavailable" or "unsigned_release" or "runtime_migration_required")
             {
                 lastUpdateCheck = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
@@ -347,7 +357,13 @@ public partial class MainWindow
             Store();
         };
         card.Children.Add(automatic);
-        if (updateCode != "") card.Children.Add(QolText(QolMessage(updateCode)));
+        if (updateCode != "")
+        {
+            var msg = QolMessage(updateCode);
+            if (!string.IsNullOrWhiteSpace(updateDetail))
+                msg += $"\n{updateDetail}";
+            card.Children.Add(QolText(msg));
+        }
         if (updateInfo.ValueKind == JsonValueKind.Object && updateInfo.TryGetProperty("full_size", out var fullSize)
             && fullSize.ValueKind == JsonValueKind.Number && fullSize.TryGetUInt64(out var bytes))
             card.Children.Add(QolText($"{T("Full package")}  ·  {bytes / 1048576.0:0.00} MiB"));
@@ -357,6 +373,9 @@ public partial class MainWindow
         actions.Children.Add(check);
         actions.Children.Add(ActionButton(T("Official releases"), () =>
             Process.Start(new ProcessStartInfo("https://github.com/Cybermoon14/xc3-ns2-recomp/releases") { UseShellExecute = true })));
+        if (File.Exists(QolWorker.HelperLogPath))
+            actions.Children.Add(ActionButton(T("Open helper log"), () =>
+                Process.Start(new ProcessStartInfo(QolWorker.HelperLogPath) { UseShellExecute = true }), "GhostButtonStyle"));
         if (cancelUpdatePath != null)
             actions.Children.Add(ActionButton(T("Cancel download"), CancelUpdate));
         card.Children.Add(actions);
@@ -423,15 +442,33 @@ public partial class MainWindow
             }, QolWorker.Text(updateInfo, "tag"), QolWorker.Text(asset, "name"),
                 QolWorker.Text(asset, "sha256"), cancelUpdatePath);
             updateCode = QolWorker.Text(result, "code");
+            updateDetail = QolWorker.Text(result, "detail");
             if (updateCode == "staged" && File.Exists(cancelUpdatePath))
                 updateCode = "canceled";
             if (updateCode == "staged" && (operation != null || AnyGame()))
                 updateCode = AnyGame() ? "game_running" : "launcher_busy";
             if (updateCode == "staged")
             {
+                var expectedToken = QolWorker.Text(QolWorker.ReadJournal(), "token");
+                try { File.Delete(QolWorker.HelperReadyPath); } catch (IOException) { }
                 using var helper = QolWorker.Start(true, "apply", Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-                handoff = helper != null;
-                if (!handoff) updateCode = "operation_failed";
+                if (helper == null)
+                {
+                    updateCode = "helper_failed";
+                }
+                else
+                {
+                    var readyStatus = await WaitForHelperReadyAsync(helper, expectedToken);
+                    if (readyStatus == "ready")
+                    {
+                        handoff = true;
+                    }
+                    else
+                    {
+                        updateCode = readyStatus;
+                        try { if (!helper.HasExited) helper.Kill(entireProcessTree: true); } catch { }
+                    }
+                }
             }
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
@@ -447,6 +484,32 @@ public partial class MainWindow
         }
         if (handoff) Close();
         else Build();
+    }
+
+    private static async Task<string> WaitForHelperReadyAsync(Process helper, string expectedToken)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(QolWorker.HelperReadyPath))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllBytes(QolWorker.HelperReadyPath));
+                    var root = doc.RootElement;
+                    var tok = QolWorker.Text(root, "token");
+                    var hpid = root.TryGetProperty("helper_pid", out var pidProp) && pidProp.ValueKind == JsonValueKind.Number
+                        ? pidProp.GetInt32() : -1;
+                    if (hpid == helper.Id && (string.IsNullOrEmpty(expectedToken) || string.Equals(tok, expectedToken, StringComparison.Ordinal)))
+                        return "ready";
+                }
+                catch (Exception ex) when (ex is IOException or JsonException) { }
+            }
+            if (helper.HasExited)
+                return "helper_failed";
+            await Task.Delay(50);
+        }
+        return helper.HasExited ? "helper_failed" : "helper_timeout";
     }
 
     internal void ConfirmUpdateStartup(string token)

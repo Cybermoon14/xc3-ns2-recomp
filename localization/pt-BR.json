@@ -549,5 +549,12 @@
   "New": "Novo",
   "Automatically check for updates?": "Verificar atualizações automaticamente?",
   "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "Fique por dentro de novas versões, correções de compatibilidade e melhorias. As atualizações só serão baixadas e instaladas com a sua permissão.",
-  "Not now": "Agora não"
+  "Not now": "Agora não",
+  "Open helper log": "Abrir log do auxiliar",
+  "A managed launcher file differs from the official release. Restore the official package to update safely.": "Um arquivo gerenciado do launcher difere do release oficial. Restaure o pacote oficial para atualizar com segurança.",
+  "The launcher folder cannot be updated safely because it contains active game installation files.": "A pasta do launcher não pode ser atualizada com segurança porque contém arquivos ativos da instalação do jogo.",
+  "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.": "A atualização não pôde reiniciar porque a aprovação de administrador do Windows foi cancelada. Seus arquivos anteriores do launcher foram restaurados.",
+  "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.": "O Windows não conseguiu reiniciar o launcher automaticamente. Reabra o Project Ouroboros manualmente para continuar.",
+  "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.": "O auxiliar de atualização não pôde ser inicializado. Nenhum arquivo do launcher foi alterado. Abra Diagnósticos ou helper.log para detalhes.",
+  "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log.": "O auxiliar de atualização não respondeu a tempo. Nenhum arquivo do launcher foi alterado. Tente novamente ou verifique helper.log."
 }

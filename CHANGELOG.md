@@ -2,6 +2,14 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.2.4-preview] — Smart Updater Reliability & Windows Compatibility Hotfix
+
+- **Persistent update helper diagnostics (Issue #13 / BUG-011):** Update helper execution (`apply` / `recover`) now writes a rotating UTF-8 log at `.ouroboros-update/helper.log` that survives launcher exit, exposed directly in the launcher via **Open helper log**.
+- **Launcher-to-helper readiness handshake:** `ApplyUpdate` waits asynchronously (bounded 6 s timeout) for `.ouroboros-update/helper.ready.json` with matching transaction token and helper PID before closing the launcher; early helper failures keep the launcher open with actionable error details instead of closing silently.
+- **Windows `RUNASADMIN` / `WinError 740` restart support:** `start_launcher()` falls back to Win32 `ShellExecuteExW` (`runas`, `SEE_MASK_NOCLOSEPROCESS`) when `CreateProcess` returns `ERROR_ELEVATION_REQUIRED (740)` on the verified `xc3-launcher.exe`, handling UAC cancellation (`ERROR_CANCELLED / 1223`) explicitly and preventing uncaught post-rollback restart loops.
+- **Evidence-based launcher directory ownership (Issue #14 / BUG-012):** `inspect_launcher_root()` distinguishes harmless leftover `save/` and `save_backups/` folders from active/incomplete game installations (`ouroboros-install.json`, `source-install.json`, `checkpoints.json`, `cpu/`, `game-input/`, `romfs/`, `shaders/`, `link/`), allowing launcher-only updates without touching legacy saves while preserving strict rejection for mixed installations.
+- **Actionable update errors:** Surfaces the exact offending relative path or conflicting marker for `different_base` and `unsafe_destination` errors across all 5 languages.
+
 ## [0.2.3-preview] — Installation Reliability & Runtime Versioning Hotfix
 
 - **Deterministic release ZIP timestamps (Issue #11 / BUG-008):** Full and incremental release packages (`package_public.py`, `package_qol.py`) now write timezone-independent deterministic ZIP entry timestamps (`2025-01-01 00:00:00` or safe `SOURCE_DATE_EPOCH`), preventing future-dated extracted files from causing CMake/Ninja infinite manifest regeneration loops.

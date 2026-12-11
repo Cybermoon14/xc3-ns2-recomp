@@ -19,7 +19,7 @@ from package_qol import CMAKE_STORE_TEMPLATE, deterministic_zip_time, write_dete
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
-DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview RELEASE_NOTES_v0.2.1-preview RELEASE_NOTES_v0.2.2-preview RELEASE_NOTES_v0.2.3-preview runtime-defaults".split())
+DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview RELEASE_NOTES_v0.2.1-preview RELEASE_NOTES_v0.2.2-preview RELEASE_NOTES_v0.2.3-preview RELEASE_NOTES_v0.2.4-preview runtime-defaults".split())
 TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
@@ -63,6 +63,7 @@ def source_file(path):
         "tests/test_bug003_bug004_regressions.py", "tests/test_release_signing.py",
         "tests/test_universal_mod_support.py", "tests/test_universal_save_support.py",
         "tests/test_issue9_nasm_unicode.py", "tests/test_issue11_issue12_hotfix.py",
+        "tests/test_issue13_issue14_updater.py",
         "launcher/qa/test_languages.ps1","launcher/qa/compare_shader_keys.py",
         "scripts/build_lifted_r3.py","scripts/train_r3_pgo.py",
         "docs/images/launcher-home.png","docs/images/launcher-graphics.png",
@@ -84,7 +85,7 @@ def source_file(path):
     return prefix=="tools" and path.stem in TOOLS
 
 
-def package(release,export,archive,portable_toolchain=None,version="0.2.3-preview"):
+def package(release,export,archive,portable_toolchain=None,version="0.2.4-preview"):
     updates.version_key(version)
     if export.exists() or archive.exists():
         raise ValueError("Select a new source export and archive path.")
@@ -228,6 +229,6 @@ if __name__=="__main__":
     cli.add_argument("export",type=Path)
     cli.add_argument("archive",type=Path)
     cli.add_argument("--portable-toolchain",type=Path,default=None)
-    cli.add_argument("--version", default="0.2.3-preview")
+    cli.add_argument("--version", default="0.2.4-preview")
     args=cli.parse_args()
     package(args.release,args.export,args.archive,args.portable_toolchain,args.version)

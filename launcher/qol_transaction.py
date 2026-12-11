@@ -24,8 +24,14 @@ STAGED = "Staged"
 RECOVERABLE = {"Applying", "Verifying", "Pending startup confirmation", "Rolling back", "Recovery required"}
 EXE = "xc3-launcher.exe"
 LOCAL = ".ouroboros-update"
+HELPER_LOG = "helper.log"
+READY_FILE = "helper.ready.json"
+MAX_HELPER_LOG_BYTES = 512 * 1024
 WORKER = ("qol_cli.py", "qol_update.py", "qol_transaction.py", "qol_steam.py", "win_process.py")
 LIMIT = 1024**3
+ACTIVE_GAME_MARKERS = ("ouroboros-install.json", "source-install.json", "checkpoints.json")
+ACTIVE_GAME_DIRS = ("cpu", "game-input", "romfs", "shaders", "link")
+LEGACY_SAVE_DIRS = ("save", "save_backups")
 
 
 def now():
@@ -74,15 +80,60 @@ def installed(root):
     return info["launcher_version"]
 
 
-def root_owner(root):
+def inspect_launcher_root(root):
+    """Evidence-based launcher root ownership check (Issue #14 / BUG-012).
+
+    Distinguishes a valid portable launcher root (including harmless leftover save/save_backups
+    folders from a prior in-place layout) from an active or incomplete game installation.
+    Never modifies, moves, or deletes leftover save directories.
+    """
     root = U.canonical(root)
     if not root.is_dir() or not U.child(root, EXE).is_file() or not U.child(root, "BUILD_INFO.json").is_file():
-        raise U.UpdateError("unsafe_destination", "Select an extracted portable launcher package")
-    if U.child(root, "ouroboros-install.json").exists() or any(
-        (root / name).exists() for name in ("cpu", "game-input", "save", "romfs")
-    ):
-        raise U.UpdateError("unsafe_destination", "Launcher and game require separate folders")
-    return root
+        raise U.UpdateError("unsafe_destination", "Select an extracted portable launcher package (missing xc3-launcher.exe or BUILD_INFO.json)")
+    offenders = []
+    for name in ACTIVE_GAME_MARKERS:
+        if U.child(root, name).exists():
+            offenders.append(name)
+    for name in ACTIVE_GAME_DIRS:
+        if U.child(root, name).exists():
+            offenders.append(name + "/")
+    if offenders:
+        listed = ", ".join(offenders[:5])
+        raise U.UpdateError("unsafe_destination", f"Launcher and game require separate folders (found: {listed})")
+    legacy_dirs = [name for name in LEGACY_SAVE_DIRS if U.child(root, name).exists()]
+    return root, legacy_dirs
+
+
+def root_owner(root):
+    canonical_root, _ = inspect_launcher_root(root)
+    return canonical_root
+
+
+class HelperLogger:
+    """Persistent UTF-8 update helper log (.ouroboros-update/helper.log) that survives launcher exit."""
+
+    def __init__(self, directory: Path):
+        self.path = U.child(directory, HELPER_LOG)
+        self.prev = U.child(directory, HELPER_LOG + ".prev")
+        try:
+            directory.mkdir(exist_ok=True)
+            if self.path.is_file() and self.path.stat().st_size >= MAX_HELPER_LOG_BYTES:
+                try:
+                    self.path.replace(self.prev)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def write(self, message: str) -> None:
+        line = f"[{now()}] {message}\n"
+        try:
+            U.reject_link(self.path)
+            with self.path.open("a", encoding="utf-8", errors="replace") as stream:
+                stream.write(line)
+                stream.flush()
+        except OSError:
+            pass
 
 
 class Journal:
@@ -101,7 +152,8 @@ class Journal:
 
     def diagnostics(self):
         return {key: self.data[key] for key in ("state", "tag", "asset", "expected_sha256", "actual_sha256",
-                                               "history", "updated", "error", "error_code", "paths", "rollback") if key in self.data}
+                                               "history", "updated", "error", "error_code", "detail",
+                                               "restart_error", "restart_error_code", "paths", "rollback") if key in self.data}
 
 
 @contextmanager
@@ -169,18 +221,28 @@ def discover(root, fetcher=U.fetch, keys=None):
             info["code"] = "runtime_migration_required"
             info["migration"] = data["compatibility"]
             return info
+        canonical_root, legacy_dirs = inspect_launcher_root(root)
+        if legacy_dirs:
+            info["legacy_save_dirs"] = legacy_dirs
+        mismatch_detail = ""
         for item in U.select_assets(data, current, assets):
             try:
-                operations(root_owner(root), item)
+                operations(canonical_root, item)
             except U.UpdateError as exc:
                 if exc.code != "different_base":
                     raise
+                if not mismatch_detail and exc.detail:
+                    mismatch_detail = exc.detail
             else:
                 info["choices"].append({key: item[key] for key in ("name", "kind", "size", "sha256")})
         if not info["choices"]:
             info["code"] = "different_base"
+            if mismatch_detail:
+                info["detail"] = mismatch_detail
     except U.UpdateError as exc:
         info["code"] = exc.code
+        if exc.detail:
+            info["detail"] = exc.detail
     return info
 
 
@@ -271,7 +333,7 @@ def clear_workspace(journal):
 
     for name in ("new", "backup", "bootstrap"):
         remove_tree(U.child(journal.directory, name))
-    for name in ("package.zip", "package.partial", U.MANIFEST, U.SIGNATURE, "ack.json"):
+    for name in ("package.zip", "package.partial", U.MANIFEST, U.SIGNATURE, "ack.json", READY_FILE):
         U.child(journal.directory, name).unlink(missing_ok=True)
 
 
@@ -423,9 +485,97 @@ def wait_launcher(pid, expected):
         k.CloseHandle(handle)
 
 
+class _WinProcessHandle:
+    """Thin process wrapper over a Win32 HANDLE returned by ShellExecuteExW (SEE_MASK_NOCLOSEPROCESS)."""
+
+    def __init__(self, handle):
+        self._handle = handle
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        self._kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        self._kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self._kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        self._kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        self._kernel32.TerminateProcess.restype = wintypes.BOOL
+        self._kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._kernel32.CloseHandle.restype = wintypes.BOOL
+
+    def poll(self):
+        if not self._handle:
+            return 0
+        code = wintypes.DWORD(0)
+        if not self._kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code)):
+            return None
+        return None if code.value == 259 else int(code.value)  # STILL_ACTIVE = 259
+
+    def terminate(self):
+        if self._handle:
+            self._kernel32.TerminateProcess(self._handle, 1)
+
+    def wait(self, timeout=10):
+        if self._handle:
+            self._kernel32.WaitForSingleObject(self._handle, int(timeout * 1000))
+        return self.poll()
+
+    def close(self):
+        if self._handle:
+            self._kernel32.CloseHandle(self._handle)
+            self._handle = None
+
+
+def _shell_execute_elevated(exe: Path, args, cwd: Path):
+    """Launch the verified launcher via ShellExecuteExW(runas) when WinError 740 requires UAC."""
+    class SHELLEXECUTEINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("fMask", wintypes.ULONG),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIconOrMonitor", wintypes.HANDLE),
+            ("hProcess", wintypes.HANDLE),
+        ]
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFOW)]
+    shell32.ShellExecuteExW.restype = wintypes.BOOL
+
+    params = subprocess.list2cmdline([str(a) for a in args]) if args else None
+    sei = SHELLEXECUTEINFOW()
+    sei.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
+    sei.fMask = 0x00000040 | 0x00000400  # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
+    sei.lpVerb = "runas"
+    sei.lpFile = str(exe)
+    sei.lpParameters = params
+    sei.lpDirectory = str(cwd)
+    sei.nShow = 1  # SW_SHOWNORMAL
+
+    if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+        err = ctypes.get_last_error()
+        if err == 1223:  # ERROR_CANCELLED (user declined UAC prompt)
+            raise U.UpdateError("uac_cancelled", "Administrator approval was cancelled")
+        exc = OSError(err, "ShellExecuteExW failed")
+        exc.winerror = err
+        raise exc
+    return _WinProcessHandle(sei.hProcess)
+
+
 def start_launcher(journal, args=()):
     exe = U.child(journal.root, EXE)
-    return subprocess.Popen([str(exe), *args], cwd=journal.root)
+    try:
+        return subprocess.Popen([str(exe), *args], cwd=journal.root)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 740:
+            return _shell_execute_elevated(exe, args, journal.root)
+        raise
 
 
 def startup_acknowledged(journal):
@@ -433,14 +583,29 @@ def startup_acknowledged(journal):
     return isinstance(data, dict) and secrets.compare_digest(str(data.get("token")), journal.data["token"])
 
 
+def signal_helper_ready(journal, parent_pid: int) -> None:
+    json_write(U.child(journal.directory, READY_FILE), {
+        "token": journal.data.get("token", ""),
+        "helper_pid": os.getpid(),
+        "parent_pid": parent_pid,
+        "started": now(),
+    })
+
+
 def update_helper(root, pid, keys=None, wait=wait_launcher, start=start_launcher, running=is_process_running,
                   startup_timeout=45, replace=atomic_data):
     journal = Journal(root)
+    log = HelperLogger(journal.directory)
+    log.write(f"helper start pid={os.getpid()} parent_pid={pid} target={journal.data.get('tag', '')}")
     with lock(journal.directory):
         journal = Journal(root)
         if journal.data.get("state") != STAGED:
+            log.write(f"abort: unexpected journal state={journal.data.get('state')}")
             raise U.UpdateError("recovery_required")
+        signal_helper_ready(journal, pid)
+        log.write("helper readiness signaled; waiting for launcher exit")
         wait(pid, U.child(journal.root, EXE))
+        log.write("parent launcher exited")
         process, asset = None, None
         try:
             if running("xc3.exe"):
@@ -457,7 +622,9 @@ def update_helper(root, pid, keys=None, wait=wait_launcher, start=start_launcher
             if operations(journal.root, asset) != changed:
                 raise U.UpdateError("different_base")
             check_space(journal, asset, changed, False)
+            log.write(f"applying {len(changed)} managed file(s)")
             apply_files(journal, asset, changed, replace)
+            log.write("files applied and verified; launching updated launcher for startup confirmation")
             journal.set("Pending startup confirmation")
             process = start(journal, ("--update-confirm", journal.data["token"]))
             deadline = time.monotonic() + startup_timeout
@@ -469,22 +636,46 @@ def update_helper(root, pid, keys=None, wait=wait_launcher, start=start_launcher
                 raise U.UpdateError("startup_failed")
             verify_installed(journal, asset)
             journal.set("Committed")
+            log.write("update committed successfully")
         except (OSError, U.UpdateError) as exc:
+            err_code = getattr(exc, "code", None)
+            win_err = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+            if err_code is None:
+                err_code = "restart_failed" if journal.data.get("state") == "Pending startup confirmation" else "update_failed"
+            log.write(f"error during {journal.data.get('state')}: code={err_code} win_err={win_err} detail={getattr(exc, 'detail', str(exc))}")
             if process is not None and process.poll() is None:
-                process.terminate()  # only the launcher process this helper created
-                process.wait(timeout=10)
-            journal.set(journal.data["state"], error=getattr(exc, "code", "update_failed"),
-                        error_code=getattr(exc, "winerror", None) or getattr(exc, "errno", None))
+                try:
+                    process.terminate()  # only the launcher process this helper created
+                    process.wait(timeout=10)
+                except OSError:
+                    pass
+            journal.set(journal.data["state"], error=err_code, error_code=win_err,
+                        detail=getattr(exc, "detail", "") or "")
             if journal.data["state"] in RECOVERABLE:
                 rollback(journal, asset)
+                log.write(f"rollback result: {journal.data.get('rollback')}")
             else:
                 journal.set("Rolled back", rollback="no managed files changed")
+                log.write("no managed files changed; marked Rolled back")
             if not running(EXE):
-                start(journal)
+                try:
+                    restarted = start(journal)
+                    if hasattr(restarted, "close"):
+                        restarted.close()
+                    log.write("post-rollback launcher restart succeeded")
+                except (OSError, U.UpdateError) as restart_exc:
+                    r_code = getattr(restart_exc, "code", "restart_failed")
+                    r_win = getattr(restart_exc, "winerror", None) or getattr(restart_exc, "errno", None)
+                    log.write(f"post-rollback restart failed: code={r_code} win_err={r_win} (manual reopen required)")
+                    journal.set(journal.data["state"], restart_error=r_code, restart_error_code=r_win)
+        finally:
+            if process is not None and hasattr(process, "close"):
+                process.close()
         try:
             clear_workspace(journal)
         except OSError:
             pass  # a later retry can clear locked staging after a terminal result
+        log.write(f"helper finished final_state={journal.data.get('state')}")
         return journal.diagnostics()
 
 

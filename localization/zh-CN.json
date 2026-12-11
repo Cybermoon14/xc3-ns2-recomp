@@ -549,5 +549,12 @@
   "New": "新",
   "Automatically check for updates?": "是否自动检查更新？",
   "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "及时了解新版本、兼容性修复和改进。只有在获得您的许可后才会下载和安装更新。",
-  "Not now": "暂不"
+  "Not now": "暂不",
+  "Open helper log": "打开更新助手日志",
+  "A managed launcher file differs from the official release. Restore the official package to update safely.": "受管理的启动器文件与官方版本不一致。请恢复官方安装包以安全更新。",
+  "The launcher folder cannot be updated safely because it contains active game installation files.": "启动器文件夹包含活动的游戏安装文件，无法安全更新。",
+  "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.": "由于取消了 Windows 管理员批准，更新无法重启。已恢复先前的启动器文件。",
+  "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.": "Windows 无法自动重启启动器。请手动重新打开 Project Ouroboros 以继续。",
+  "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.": "更新助手无法初始化，未更改任何启动器文件。请打开诊断或 helper.log 查看详情。",
+  "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log.": "更新助手未及时响应，未更改任何启动器文件。请重试或查看 helper.log。"
 }

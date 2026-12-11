@@ -549,5 +549,12 @@
   "New": "Nuevo",
   "Automatically check for updates?": "¿Buscar actualizaciones automáticamente?",
   "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "Mantente informado sobre nuevas versiones, correcciones de compatibilidad y mejoras. Las actualizaciones solo se descargarán e instalarán con tu permiso.",
-  "Not now": "Ahora no"
+  "Not now": "Ahora no",
+  "Open helper log": "Abrir registro del asistente",
+  "A managed launcher file differs from the official release. Restore the official package to update safely.": "Un archivo administrado del lanzador difiere de la versión oficial. Restaura el paquete oficial para actualizar de forma segura.",
+  "The launcher folder cannot be updated safely because it contains active game installation files.": "La carpeta del lanzador no se puede actualizar de forma segura porque contiene archivos activos de la instalación del juego.",
+  "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.": "La actualización no pudo reiniciarse porque se canceló la aprobación de administrador de Windows. Se restauraron los archivos anteriores del lanzador.",
+  "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.": "Windows no pudo reiniciar el lanzador automáticamente. Vuelve a abrir Project Ouroboros manualmente para continuar.",
+  "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.": "No se pudo inicializar el asistente de actualización. No se modificó ningún archivo del lanzador. Abre Diagnósticos o helper.log para ver detalles.",
+  "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log.": "El asistente de actualización no respondió a tiempo. No se modificó ningún archivo del lanzador. Inténtalo de nuevo o revisa helper.log."
 }

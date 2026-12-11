@@ -549,5 +549,12 @@
   "New": "New",
   "Automatically check for updates?": "Automatically check for updates?",
   "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.",
-  "Not now": "Not now"
+  "Not now": "Not now",
+  "Open helper log": "Open helper log",
+  "A managed launcher file differs from the official release. Restore the official package to update safely.": "A managed launcher file differs from the official release. Restore the official package to update safely.",
+  "The launcher folder cannot be updated safely because it contains active game installation files.": "The launcher folder cannot be updated safely because it contains active game installation files.",
+  "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.": "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.",
+  "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.": "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.",
+  "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.": "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.",
+  "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log.": "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log."
 }

@@ -549,5 +549,12 @@
   "New": "新着",
   "Automatically check for updates?": "アップデートを自動確認しますか？",
   "Stay informed about new versions, compatibility fixes, and improvements. Updates will only be downloaded and installed with your permission.": "新バージョンや互換性修正、改善の通知を受け取れます。アップデートは許可なしにダウンロード・インストールされません。",
-  "Not now": "今はしない"
+  "Not now": "今はしない",
+  "Open helper log": "ヘルパーログを開く",
+  "A managed launcher file differs from the official release. Restore the official package to update safely.": "管理対象のランチャーファイルが公式リリースと一致しません。安全に更新するには公式パッケージを復元してください。",
+  "The launcher folder cannot be updated safely because it contains active game installation files.": "ランチャーフォルダにゲームのインストールファイルが含まれているため、安全に更新できません。",
+  "The update could not restart because Windows administrator approval was cancelled. Your previous launcher files have been restored.": "Windows の管理者承認がキャンセルされたため再起動できませんでした。以前のランチャーファイルが復元されました。",
+  "Windows could not restart the launcher automatically. Reopen Project Ouroboros manually to continue.": "Windows がランチャーを自動再起動できませんでした。続行するには Project Ouroboros を手動で開き直してください。",
+  "The update helper could not initialize. No launcher files were changed. Open Diagnostics or helper.log for details.": "更新ヘルパーを初期化できませんでした。ランチャーファイルは変更されていません。詳細は診断または helper.log を確認してください。",
+  "The update helper did not respond in time. No launcher files were changed. Try again or inspect helper.log.": "更新ヘルパーが時間内に応答しませんでした。ランチャーファイルは変更されていません。再試行するか helper.log を確認してください。"
 }
