@@ -37,6 +37,39 @@
 
 ---
 
+## What's New in `v0.2.0-preview`
+
+> **Graphics, Performance & Mod Compatibility Update** — The largest native runtime and launcher milestone since `v0.1.0-preview`.
+
+### Performance & Frame Pacing
+- **Significant CPU and GPU performance improvements:** Local VRAM mirroring for eligible oversized GPU buffers, submission-local `cap_ensure()` memoization, NVN command recording deduplication, reduced handle and write-watch overhead, disabled unnecessary cold GPL background shader compilation (`gpl_cold = 0`), and selective `/O2` optimization for the 25 hottest lifted CPU shards (with automatic `x86-64-v3` / `x86-64` host CPU selection).
+- **Restored 60 FPS title-screen performance on the reference hardware:** Recovered title-screen performance from `50.4 FPS` to `59.8 FPS` (measured Vulkan GPU pass time `19.23 ms -> 4.06–4.42 ms`, `0` oversized-buffer PCIe escapes) on the reference i5-10400 + RTX 3060 system at Fixed `1920×1080` TAAU. *(Note: the local P3 reference build also used a game-derived LLVM 19 PGO profile that is not redistributed; the public package uses selective `/O2` compilation without that profile, and public-build parity is not claimed until measured. Heavy combat and CPU-heavy regions can still drop below 60 FPS.)*
+- **Improved frame pacing and reduced stuttering:** Persists expensive (`>= 50 ms`) Vulkan graphics pipelines on orderly exit and removes background cold-GPL compile storms.
+
+### Graphics, Resolution & NVIDIA Reconstruction
+- **True native `1920×1080` internal rendering in Fixed mode:** Restored true `1920×1080` internal 3D scene rendering when Fixed mode is selected, with accurate `F10` scene/output telemetry.
+- **Prevents unwanted drops to `960×540` in Fixed mode:** Pins guest 3D DRS scale tables and emergency load thresholds so Fixed `1080p` stays at `1920×1080` instead of silently dropping to `960×540`.
+- **Optional Dynamic Resolution:** Full Dynamic Resolution support remains available in both the launcher **Graphics** page and the in-game `F1` menu.
+- **Integrated NVIDIA dependency manager (DLSS & DLAA):** Download, SHA-256 verify, repair, import from an official local ZIP, or roll back the official NVIDIA Streamline `2.14.16` bundle directly from **Graphics**, with one-click DLAA and Dynamic DLSS presets and clean fallback to built-in TAAU.
+- **Improved visual fidelity:** Protects the sealed `30,776`-entry base shader pack (`shader_pack_write = 0`), fixes sampler-cache identity on LOD bias changes, and improves Switch 1 `NVN1` shader Z-prepass alignment.
+
+### Universal RomFS Mod Manager
+- **Integrated RomFS mod manager:** Dedicated **Mods -> Game Mods** management separated cleanly from **Controller Artwork**, supporting loose-file and multi-archive `ARH`/`ARD` overrides and DLC routing.
+- **Improved compatibility with Nintendo Switch 1 mods:** Local Switch 1 `NVN1` shader extraction and Vulkan 1.3 translation into a separate secondary mod shader cache with `gl_Position` Z-prepass alignment *(not every third-party mod is compatible; some outfit mods remain experimental)*.
+- **Import, enable, disable, and reorder compatible mods:** Safe archive extraction (blocking ExeFS binary patches), priority ordering, and automatic file-conflict detection.
+
+### External Save Import & Migration
+- **Import compatible saves exported from Nintendo Switch emulators:** Recognizes flat and nested exported save folders/archives, including autosaves (`bf3game00a.sav`).
+- **Import compatible saves exported from original Nintendo Switch 1 hardware:** Supports user-exported save dumps (for example, exported via standard console save tools) with automatic active-account UID mapping.
+  - *Note: Project Ouroboros imports **already-exported** save files/archives from your PC — it does **not** connect directly to a Nintendo Switch console or extract saves directly from emulators.*
+- **Supported save migration to the Switch 2 Edition:** Compatible imported saves are mapped to the active runtime account so the Switch 2 Edition `3.0.0` native save migration can load your progress.
+- **Safe save backup and restoration:** Transactional local backups before import and one-click restore.
+
+### Existing-User Runtime Upgrade Support
+- **Upgrade in place from `v0.1.0`, `v0.1.1`, or `v0.1.2-preview`:** Because `v0.2.0-preview` updates the native `xc3.exe` runtime, the legacy `v0.1.2-preview` updater cannot apply it automatically as a launcher-only delta. Instead, download and extract the full `xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip` into a separate launcher folder, open `xc3-launcher.exe`, and click **Upgrade Runtime to v0.2.0-preview** — prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.
+
+---
+
 ## About
 
 **Project Ouroboros** (`xc3-ns2-recomp`) is an independent native Windows port of **Xenoblade Chronicles 3 — Nintendo Switch 2 Edition**, built through static recompilation of the original ARM64 game code into native x86-64 code.

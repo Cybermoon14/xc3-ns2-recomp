@@ -30,9 +30,10 @@ Measured on the project reference PC (**Intel Core i5-10400, NVIDIA GeForce RTX 
 
 ## Graphics & Reconstruction
 
-- **Restored Fixed `1920×1080` & Dynamic resolution policies:** Switch seamlessly between Fixed native `1920×1080` and Dynamic resolution across the launcher **Graphics** page and the in-game `F1` menu, with accurate `F10` scene/output telemetry.
+- **True native `1920×1080` internal rendering in Fixed mode:** Restored true `1920×1080` internal 3D rendering and prevented unwanted dynamic resolution drops to `960×540` while Fixed mode is selected, with accurate `F10` scene/output telemetry.
+- **Optional Dynamic Resolution:** Switch seamlessly between Fixed native `1920×1080` and Dynamic resolution across the launcher **Graphics** page and the in-game `F1` menu.
 - **Integrated NVIDIA DLSS / DLAA dependency manager:** Download, SHA-256 verify, repair, import local archives, or roll back the official **NVIDIA Streamline `2.14.16`** bundle directly from **Graphics**, with DLAA and Dynamic DLSS presets and clean fallback to built-in TAAU.
-- **Shader-pack integrity & visual fidelity:** Write-protected the sealed `30,776`-entry base shader pack (`shader_pack_write = 0`), fixed sampler cache identity when LOD bias changes, preserved built-in TAAU, Spatial, and experimental FSR 3 paths, and added `gl_Position` FMA-order Z-prepass alignment for Switch 1 `NVN1` mod vertex shaders.
+- **Improved visual fidelity & shader-pack integrity:** Write-protected the sealed `30,776`-entry base shader pack (`shader_pack_write = 0`), fixed sampler cache identity when LOD bias changes, preserved built-in TAAU, Spatial, and experimental FSR 3 paths, and added `gl_Position` FMA-order Z-prepass alignment for Switch 1 `NVN1` mod vertex shaders.
 
 ---
 
@@ -46,8 +47,8 @@ Measured on the project reference PC (**Intel Core i5-10400, NVIDIA GeForce RTX 
 
 ## Save Management
 
-- **External Switch & emulator save import:** Automatic discovery of flat and nested Switch/emulator save layouts, autosave (`bf3game00a.sav`) recognition, active-account UID mapping, and native game save migration.
-- **Transactional backups & restoration:** Improved validation, error reporting, and safe local backup/restore workflows.
+- **Import compatible saves exported from Nintendo Switch emulators and original Switch 1 hardware:** Automatic discovery of flat and nested exported save folders/archives, autosave (`bf3game00a.sav`) recognition, active-account UID mapping, and supported native save migration to the Switch 2 Edition `3.0.0`. *(Project Ouroboros imports already-exported save files/archives stored locally on your PC; it does not connect directly to a Nintendo Switch console or extract saves directly from emulators.)*
+- **Safe save backup & restoration:** Transactional backups created before import, improved validation and error reporting, and safe local restoration.
 
 ---
 
@@ -60,7 +61,7 @@ Measured on the project reference PC (**Intel Core i5-10400, NVIDIA GeForce RTX 
 
 ## Updating from Previous Versions (`v0.1.0` / `v0.1.1` / `v0.1.2-preview`)
 
-> **All existing users must download the full Windows x64 ZIP (`xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip`).** Because `v0.2.0-preview` updates the native `xc3.exe` runtime, no launcher-only incremental ZIP is issued for this release.
+> **How existing `v0.1.2-preview` users obtain `v0.2.0-preview`:** Because `v0.2.0-preview` updates the native `xc3.exe` runtime, the legacy `v0.1.2-preview` Smart Updater intentionally blocks automatic launcher-only replacement and directs you to the GitHub Releases page. Download the full Windows x64 ZIP (`xc3-ns2-recomp-v0.2.0-preview-windows-x64.zip`) from the release page — no launcher-only incremental ZIP is issued for this release.
 
 You do **not** need to re-extract your NUP or regenerate shaders:
 
