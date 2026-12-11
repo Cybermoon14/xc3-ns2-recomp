@@ -152,7 +152,14 @@ public partial class MainWindow
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("launcher_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.2.2-preview" : "0.2.2-preview";
+            ? version.GetString() ?? "0.2.3-preview" : "0.2.3-preview";
+    }
+
+    private string CurrentRuntimeVersion()
+    {
+        var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
+        return info != null && info.TryGetValue("runtime_version", out var version) && version.ValueKind == JsonValueKind.String
+            ? version.GetString() ?? "0.2.0-preview" : "0.2.0-preview";
     }
 
     private void InitializeUpdatePreferences(LauncherState? state)

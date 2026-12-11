@@ -427,17 +427,17 @@ public partial class MainWindow
             var migStack = new StackPanel();
             migStack.Children.Add(new TextBlock
             {
-                Text = $"Runtime Upgrade Available  ·  Installed {InstalledRuntimeLabel(marker)}  →  v{CurrentPackageVersion()}",
+                Text = $"Runtime Upgrade Available  ·  Installed {InstalledRuntimeLabel(marker)}  →  v{CurrentRuntimeVersion()}",
                 FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ResBrush("WarmAccentBrush"),
                 Margin = new Thickness(0, 0, 0, 6)
             });
             migStack.Children.Add(new TextBlock
             {
-                Text = "This installation is still running an earlier native runtime. Upgrade in place to activate v0.2.0-preview P3 performance, fixed 1080p policy, and config defaults. Prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.",
+                Text = $"This installation is still running an earlier native runtime. Upgrade in place to activate v{CurrentRuntimeVersion()} P3 performance, fixed 1080p policy, and config defaults. Prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.",
                 FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 12)
             });
-            var upgradeBtn = ActionButton($"Upgrade Runtime to v{CurrentPackageVersion()}", async () =>
+            var upgradeBtn = ActionButton($"Upgrade Runtime to v{CurrentRuntimeVersion()}", async () =>
             {
                 Go("Installation");
                 await UpgradeRuntimeAsync(authorizedProvision: false);

@@ -130,6 +130,85 @@ def safe_native_jobs():
     return min(6, max(4, (os.cpu_count() or 4) // 2))
 
 
+def normalize_future_build_timestamps(roots, build_dirs=(), skew_seconds=5.0):
+    """Normalize future-dated managed build inputs so CMake/Ninja cannot loop forever (Issue #11).
+
+    Touches ONLY files whose mtime is strictly in the future relative to the local clock.
+    Never follows symlinks/reparse points and never touches saves, mods, or game-input archives.
+    """
+    import stat as stat_mod
+
+    now = time.time()
+    threshold = now + skew_seconds
+    safe_ts = now - 2.0
+    fixed = 0
+    reparse_attr = getattr(stat_mod, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+    for raw_root in roots:
+        root = Path(raw_root)
+        if not root.exists():
+            continue
+        try:
+            st_root = os.lstat(root)
+            if stat_mod.S_ISLNK(st_root.st_mode) or (getattr(st_root, "st_file_attributes", 0) & reparse_attr):
+                continue
+        except OSError:
+            continue
+        if root.is_file():
+            try:
+                if os.lstat(root).st_mtime > threshold:
+                    try:
+                        os.utime(root, (safe_ts, safe_ts))
+                    except PermissionError:
+                        os.chmod(root, stat_mod.S_IWRITE | stat_mod.S_IREAD)
+                        os.utime(root, (safe_ts, safe_ts))
+                    fixed += 1
+            except OSError:
+                pass
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            kept_dirs = []
+            for d in dirnames:
+                dp = os.path.join(dirpath, d)
+                try:
+                    dst = os.lstat(dp)
+                    if not stat_mod.S_ISLNK(dst.st_mode) and not (getattr(dst, "st_file_attributes", 0) & reparse_attr):
+                        kept_dirs.append(d)
+                except OSError:
+                    pass
+            dirnames[:] = kept_dirs
+            for fname in filenames:
+                fp = os.path.join(dirpath, fname)
+                try:
+                    fst = os.lstat(fp)
+                    if stat_mod.S_ISLNK(fst.st_mode) or (getattr(fst, "st_file_attributes", 0) & reparse_attr):
+                        continue
+                    if fst.st_mtime > threshold:
+                        try:
+                            os.utime(fp, (safe_ts, safe_ts))
+                        except PermissionError:
+                            os.chmod(fp, stat_mod.S_IWRITE | stat_mod.S_IREAD)
+                            os.utime(fp, (safe_ts, safe_ts))
+                        fixed += 1
+                except OSError:
+                    pass
+
+    if fixed > 0:
+        print(f"Normalized {fixed} future-dated managed build input timestamp(s) to prevent CMake/Ninja regeneration loops.", flush=True)
+        for bdir in build_dirs:
+            bp = Path(bdir)
+            if not bp.is_dir():
+                continue
+            for stale in ("build.ninja", ".ninja_deps", ".ninja_log"):
+                sp = bp / stale
+                if sp.is_file():
+                    try:
+                        sp.unlink()
+                    except OSError:
+                        pass
+    return fixed
+
+
 def native_environment(tools, temp_dir=None):
     # Drop compiler flags and SDK/VS hints from inherited developer prompts.
     contaminated = {"CL", "_CL_", "LINK", "_LINK_", "CC", "CXX", "CPPFLAGS", "CFLAGS", "CXXFLAGS",
@@ -581,6 +660,15 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                        source_root/"tools/lift_profile.py",
                        source_root/"tools/nxrecomp_bootstrap.py"], object_outputs=True, native_toolchain=True)
     print("[STAGE 4/6] Compile Runtime", flush=True)
+    normalize_future_build_timestamps(
+        [
+            source_root / "runtime", source_root / "tools", source_root / "localization",
+            source_root / "launcher", source_root / "resources", source_root / "assets",
+            tools["Nxrt"] / "third_party/fefw-recomp/runtime", tools["Graphics"],
+            cpu / "module_table.inc", cpu / "objects/build_manifest.json",
+        ],
+        build_dirs=[linked / "nxrt", linked / "native"],
+    )
     native_args = [tools["PowerShell"],"-NoProfile","-ExecutionPolicy","Bypass","-File",
                    source_root/"launcher/build_native.ps1","-NxrtCheckout",tools["Nxrt"],"-Media",tools["Media"],
                    "-GraphicsSources",tools["Graphics"],"-Validator",tools["Validator"],"-ClangCl",tools["ClangCl"],
@@ -950,6 +1038,15 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
             staged_link = stage_dir / "link"
             staged_audit = stage_dir / "audit"
             staged_audit.mkdir(parents=True, exist_ok=True)
+            normalize_future_build_timestamps(
+                [
+                    source_root / "runtime", source_root / "tools", source_root / "localization",
+                    source_root / "launcher", source_root / "resources", source_root / "assets",
+                    tools["Nxrt"] / "third_party/fefw-recomp/runtime", tools["Graphics"],
+                    cpu / "module_table.inc", cpu / "objects/build_manifest.json",
+                ],
+                build_dirs=[staged_link / "nxrt", staged_link / "native"],
+            )
             native_args = [
                 str(tools["PowerShell"]), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                 str(source_root / "launcher/build_native.ps1"),

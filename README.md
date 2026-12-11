@@ -11,14 +11,14 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x86--64-0A66C2?style=flat-square" alt="Platform: Windows x86-64">
-  <img src="https://img.shields.io/badge/Release-v0.2.2--preview%20(Prerelease)-1F6FEB?style=flat-square" alt="Release: v0.2.2-preview (Prerelease)">
+  <img src="https://img.shields.io/badge/Release-v0.2.3--preview%20(Prerelease)-1F6FEB?style=flat-square" alt="Release: v0.2.3-preview (Prerelease)">
   <img src="https://img.shields.io/badge/Target%20Version-3.0.0%20(040074F013262001)-8B1E3F?style=flat-square" alt="Target Version: 3.0.0">
   <img src="https://img.shields.io/badge/License-GPL--3.0-2E7D32?style=flat-square" alt="License: GPL-3.0">
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.2-preview">Download Project Ouroboros v0.2.2-preview (Windows x64 Prerelease)</a></strong><br>
-  <sub><code>xc3-ns2-recomp-v0.2.2-preview-windows-x64.zip</code> · Verify checksum against the release <code>SHA256SUMS.txt</code> · Automatic update notifications + Issue #9 NASM fix + all <code>v0.2.0-preview</code> features</sub>
+  <strong><a href="https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.3-preview">Download Project Ouroboros v0.2.3-preview (Windows x64 Prerelease)</a></strong><br>
+  <sub><code>xc3-ns2-recomp-v0.2.3-preview-windows-x64.zip</code> · Verify checksum against the release <code>SHA256SUMS.txt</code> · Fixes Issues #11 & #12 + Smart Updater notifications + Issue #9 NASM fix + all <code>v0.2.0-preview</code> features</sub>
 </p>
 
 <p align="center">

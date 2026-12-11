@@ -23,6 +23,27 @@ TITLE = "040074f013262001"
 UPGRADE = "010074f013263009"
 VERSION = "3.0.0"
 RUNTIME_VERSION = "0.2.0-preview"
+COMPATIBLE_RUNTIME_PROFILE = "p3-selective-o2"
+LEGACY_MISSTAMPED_RUNTIME_VERSIONS = frozenset({"0.2.1-preview", "0.2.2-preview"})
+
+
+def classify_runtime_version(info, integrity_ok=True):
+    """Authoritative runtime upgrade decision model (independent of launcher version, Issue #12)."""
+    if not isinstance(info, dict):
+        return ("not_installed", "missing", False, False)
+    if not integrity_ok:
+        return ("repair_required", info.get("runtime_version") or "legacy-v0.1.x", False, False)
+    mode = info.get("mode") or ""
+    runtime_ver = info.get("runtime_version") or "legacy-v0.1.x"
+    profile = info.get("runtime_profile") or ""
+    if mode != "source-build":
+        return ("compatible", runtime_ver, False, False)
+    if runtime_ver == RUNTIME_VERSION:
+        return ("compatible", runtime_ver, False, False)
+    # Safe migration for valid P3 runtimes whose marker was mis-stamped with a launcher-only 0.2.x tag.
+    if runtime_ver in LEGACY_MISSTAMPED_RUNTIME_VERSIONS and profile == COMPATIBLE_RUNTIME_PROFILE:
+        return ("compatible", RUNTIME_VERSION, False, True)
+    return ("upgrade_required", runtime_ver, True, False)
 ARH_SHA256 = "cb60bc0cd3e7b273a560646d3c4f9e3db75d2711909949b57fc09ebdcd2d459f"
 BASELINE = "1a0e171faa2dc496b771ee2dd2f9c392a130590dae5cc838ea471e4f47d7b1b2"
 MODULES = {name: bytes.fromhex(value).hex() for name, value in {
@@ -375,10 +396,15 @@ def check_installation(root,release,repair=False):
             temp.write_text(text,encoding="utf-8")
         temp.replace(path)
         repairs.append(name)
-    runtime_ver = info.get("runtime_version") or "legacy-v0.1.x"
-    upgrade_available = info.get("mode") == "source-build" and runtime_ver != RUNTIME_VERSION
+    runtime_state, runtime_ver, upgrade_available, needs_meta_repair = classify_runtime_version(info, integrity_ok=not failures)
+    if needs_meta_repair and not failures:
+        from clean_install import atomically_write_json
+        repaired_info = dict(info)
+        repaired_info["runtime_version"] = RUNTIME_VERSION
+        atomically_write_json(root / MARKER, repaired_info)
+        repairs.append("runtime_version_metadata")
     return {"health":"repair_required" if failures else "ready","failures":failures,"repaired":repairs,
-            "runtime_version":runtime_ver,"target_runtime_version":RUNTIME_VERSION,
+            "runtime_status":runtime_state,"runtime_version":runtime_ver,"target_runtime_version":RUNTIME_VERSION,
             "runtime_upgrade_available":upgrade_available}
 
 
@@ -423,15 +449,16 @@ def upgrade_runtime(installation,toolchain):
 def runtime_status(installation):
     root=managed(installation,MARKER)
     info=json.loads((root/MARKER).read_text(encoding="utf-8"))
-    runtime_ver=info.get("runtime_version") or "legacy-v0.1.x"
+    runtime_state, runtime_ver, upgrade_available, _ = classify_runtime_version(info, integrity_ok=True)
     return {
         "mode": info.get("mode"),
         "game_version": info.get("version"),
+        "runtime_status": runtime_state,
         "runtime_version": runtime_ver,
         "target_runtime_version": RUNTIME_VERSION,
         "runtime_profile": info.get("runtime_profile") or "legacy",
         "host_march": info.get("host_march") or "unknown",
-        "upgrade_available": info.get("mode") == "source-build" and runtime_ver != RUNTIME_VERSION,
+        "upgrade_available": upgrade_available,
         "pending_recovery": (root / ".runtime-upgrade-backup/state.json").is_file(),
     }
 

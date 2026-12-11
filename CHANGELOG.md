@@ -2,6 +2,13 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.2.3-preview] — Installation Reliability & Runtime Versioning Hotfix
+
+- **Deterministic release ZIP timestamps (Issue #11 / BUG-008):** Full and incremental release packages (`package_public.py`, `package_qol.py`) now write timezone-independent deterministic ZIP entry timestamps (`2025-01-01 00:00:00` or safe `SOURCE_DATE_EPOCH`), preventing future-dated extracted files from causing CMake/Ninja infinite manifest regeneration loops.
+- **Runtime build timestamp safeguard:** `clean_install.py` now normalizes any future-dated managed build inputs before invoking CMake/Ninja during installation, retry, and runtime upgrade (without touching saves, mods, or game data), clearing stale `build.ninja`/`.ninja_deps`/`.ninja_log` only when future inputs are detected.
+- **Independent launcher and runtime versioning (Issue #12 / BUG-009):** `BUILD_INFO.json` now derives `runtime_version` from `backend.RUNTIME_VERSION` (`0.2.0-preview`) independently of `launcher_version` (`0.2.3-preview`). `InstallationFlow.IsLegacyRuntime()`, `Pages.cs`, and `backend.classify_runtime_version()` all compare against the authoritative runtime version rather than the launcher version, eliminating false **Runtime Upgrade Available** loops after launcher-only updates.
+- **Safe legacy metadata migration:** Valid `p3-selective-o2` installations whose `ouroboros-install.json` was mis-stamped with a launcher-only `0.2.1-preview`/`0.2.2-preview` tag are repaired atomically during verification without recompiling the runtime.
+
 ## [0.2.2-preview] — Smart Updater & Update Notifications
 
 - **Automatic update checking enabled by default for new installations:** Runs asynchronously after launcher startup (`DispatcherPriority.ApplicationIdle`), deduplicates concurrent checks, cancels cleanly on close, and stays quiet on transient offline/network errors.

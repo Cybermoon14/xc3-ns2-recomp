@@ -2,14 +2,52 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 import zipfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qol_update as U
+
+# Deterministic UTC ZIP timestamp policy (Issue #11 / BUG-008):
+# ZIP DOS timestamps carry no timezone offset, so local build-machine wall clocks can extract
+# in the future on users' PCs and cause CMake/Ninja infinite manifest regeneration loops.
+# Default to a fixed safe historical timestamp (2025-01-01 00:00:00) unless SOURCE_DATE_EPOCH
+# is explicitly provided and safely in the past.
+DEFAULT_ZIP_DATE_TIME = (2025, 1, 1, 0, 0, 0)
+
+
+def deterministic_zip_time() -> tuple[int, int, int, int, int, int]:
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if not raw:
+        return DEFAULT_ZIP_DATE_TIME
+    try:
+        epoch = int(raw)
+    except ValueError:
+        return DEFAULT_ZIP_DATE_TIME
+    now_safe = int(datetime.datetime.now(datetime.timezone.utc).timestamp()) - 86400
+    epoch = max(315532800, min(epoch, now_safe, 4102444799))
+    dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
+    # ZIP DOS timestamps have 2-second granularity.
+    return (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second & ~1)
+
+
+def write_deterministic_zip_entry(bundle: zipfile.ZipFile, arcname: str, data: bytes,
+                                  date_time: tuple[int, int, int, int, int, int],
+                                  st_mode: int | None = None) -> None:
+    info = zipfile.ZipInfo(filename=arcname, date_time=date_time)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3
+    if st_mode is not None:
+        info.external_attr = (stat.S_IFREG | stat.S_IMODE(st_mode)) << 16
+    else:
+        info.external_attr = (stat.S_IFREG | 0o644) << 16
+    bundle.writestr(info, data)
 
 # The released portable CMake included a public Visual Studio Store test certificate.
 CMAKE_STORE_TEMPLATE = (
@@ -56,9 +94,10 @@ def author(old, full, incremental, output, expected_old):
                 changed.append({"path": name, "size": size, "sha256": sha, "previous": prior[2] if prior else None})
         if unsupported:
             raise ValueError("Changes outside the launcher-only policy: " + ", ".join(sorted(unsupported)[:30]))
+        zip_time = deterministic_zip_time()
         with zipfile.ZipFile(incremental, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as delta:
             for item in sorted(changed, key=lambda row: row["path"]):
-                delta.writestr(item["path"], candidate.read(item["path"]))
+                write_deterministic_zip_entry(delta, item["path"], candidate.read(item["path"]), zip_time)
     def asset(path, kind):
         return {"name": path.name, "kind": kind, "from": ["v" + base_info["launcher_version"]],
                 "size": path.stat().st_size, "sha256": U.digest(path), "files": changed}

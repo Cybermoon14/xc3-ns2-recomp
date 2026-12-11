@@ -808,10 +808,19 @@ public partial class MainWindow
         }
     }
 
-    private bool IsLegacyRuntime(InstallMarker? marker) =>
-        marker != null
-        && string.Equals(marker.Mode, "source-build", StringComparison.OrdinalIgnoreCase)
-        && !string.Equals(marker.Runtime_Version, CurrentPackageVersion(), StringComparison.OrdinalIgnoreCase);
+    private bool IsLegacyRuntime(InstallMarker? marker)
+    {
+        if (marker == null || integrityFault) return false;
+        if (!string.Equals(marker.Mode, "source-build", StringComparison.OrdinalIgnoreCase)) return false;
+        var targetRuntime = CurrentRuntimeVersion();
+        if (string.Equals(marker.Runtime_Version, targetRuntime, StringComparison.OrdinalIgnoreCase)) return false;
+        // Compatible P3 runtimes whose marker was mis-stamped with a launcher-only 0.2.x version do not need a rebuild.
+        if (string.Equals(marker.Runtime_Profile, "p3-selective-o2", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(marker.Runtime_Version, "0.2.1-preview", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(marker.Runtime_Version, "0.2.2-preview", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return true;
+    }
 
     private string InstalledRuntimeLabel(InstallMarker? marker)
     {
@@ -848,7 +857,7 @@ public partial class MainWindow
         installFlowActive = true;
         try
         {
-            AppendPersistentLog($"========== RUNTIME UPGRADE START ==========\nInstallation: {folder}\nTarget: v{CurrentPackageVersion()}");
+            AppendPersistentLog($"========== RUNTIME UPGRADE START ==========\nInstallation: {folder}\nTarget: v{CurrentRuntimeVersion()}");
             installStageIndex = 1;
             installCurrentStage = "Upgrade Runtime — Dependencies";
             installCurrentOp = "Verifying portable toolchain and destination dependencies…";
@@ -893,7 +902,7 @@ public partial class MainWindow
             }
 
             installStageIndex = 2;
-            installCurrentStage = $"Upgrade Runtime to v{CurrentPackageVersion()}";
+            installCurrentStage = $"Upgrade Runtime to v{CurrentRuntimeVersion()}";
             installCurrentOp = "Reusing verified game data, shaders, saves, mods & cold CPU objects; rebuilding hot shards and runtime…";
             installMeasurableProgress = null;
             Build();
@@ -910,14 +919,14 @@ public partial class MainWindow
             }
 
             installStageIndex = 6;
-            installCurrentStage = $"Runtime Upgraded to v{CurrentPackageVersion()}";
-            installCurrentOp = "Verified v0.2.0-preview runtime activated; saves, mods, and shaders preserved.";
+            installCurrentStage = $"Runtime Upgraded to v{CurrentRuntimeVersion()}";
+            installCurrentOp = $"Verified v{CurrentRuntimeVersion()} runtime activated; saves, mods, and shaders preserved.";
             installMeasurableProgress = 100;
             integrityFault = false;
             lastInstallError = null;
             depAuthRequested = false;
             Store();
-            statusText = $"Runtime upgraded to v{CurrentPackageVersion()} — saves, mods, and shaders preserved.";
+            statusText = $"Runtime upgraded to v{CurrentRuntimeVersion()} — saves, mods, and shaders preserved.";
             statusIsError = false;
             AppendPersistentLog("========== RUNTIME UPGRADE SUCCEEDED ==========");
             Go("Home");
