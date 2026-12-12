@@ -76,6 +76,53 @@ def patch_pipeline(text: str) -> str:
     text = replace_once(text, "        g_new_since_save.store(0);\n        g_cache_path.clear();",
                         "        g_new_since_save.store(0);\n        g_expensive_draw_compile.store(false);\n        g_cache_path.clear();",
                         "reset_expensive_compile_on_shutdown")
+    # The driver cache and prewarm are hints. Only ask for an asynchronous
+    # miss when this run permits omission. A null pending pointer uses the
+    # backend's exact-key path (join the part owner or build the missing part).
+    text = replace_once(
+        text,
+        "    pipe = gpl_link(key, layout, later ? nullptr : &up, &pending); // linked from shader parts compiled ahead (null: not eligible or a part failed)",
+        """    static const bool allow_defer = nxrt::config_get_bool("nvn", "gpl_async", true);
+    const auto link_start = std::chrono::steady_clock::now();
+    pipe = gpl_link(key, layout, later ? nullptr : &up, allow_defer ? &pending : nullptr);
+    if (!allow_defer) {
+        const auto elapsed = std::chrono::steady_clock::now() - link_start;
+        if (pipe && elapsed >= std::chrono::milliseconds(50))
+            g_expensive_draw_compile.store(true, std::memory_order_relaxed);
+        // Only on prewarm misses. Include target formats and stage identities
+        // for attribution without tracking every descriptor or every draw.
+        static unsigned misses = 0;
+        ++misses;
+        if (misses == 1 || elapsed >= std::chrono::milliseconds(8))
+            NXLOG_I(kTag, "required draw #%u %s %.2f ms vs=%s fs=%s colors=%u fmt=%u depth=%u mask0=%u",
+                    misses, pipe ? "linked" : "whole fallback",
+                    std::chrono::duration<double, std::milli>(elapsed).count(),
+                    key.stage[0] ? key.stage[0]->hash.c_str() : "-", key.stage[1] ? key.stage[1]->hash.c_str() : "-",
+                    key.color_count, key.color_format[0], key.depth_format, unsigned(key.write_mask[0]));
+    }""",
+        "require_current_draw",
+    )
+    # Do not permanently poison a key after a failed whole-pipeline fallback.
+    # A real driver failure remains visible. Preserve a pending prewarm upgrade.
+    text = replace_once(
+        text,
+        "    g_gfx_keys.add(1);                           // every path below adds one entry to the bucket",
+        "    if (pipe || pending) g_gfx_keys.add(1);",
+        "count_linked_entries",
+    )
+    text = replace_once(
+        text,
+        "    bucket.push_back({key, pipe, VK_NULL_HANDLE, up});   // up: the key file's build, when one is under way, replaces this one (same pipeline)",
+        """    if (!pipe && !allow_defer) {
+        NXLOG_E(kTag, "required graphics pipeline unavailable: key=%llx vs=%s fs=%s",
+                static_cast<unsigned long long>(h), key.stage[0] ? key.stage[0]->hash.c_str() : "-",
+                key.stage[1] ? key.stage[1]->hash.c_str() : "-");
+        if (!up) return VK_NULL_HANDLE;
+    }
+    g_gfx_keys.add(1);
+    bucket.push_back({key, pipe, VK_NULL_HANDLE, up});""",
+        "retry_failed_required_draw",
+    )
     return replace_once(text, """    NXFT("pipe.create");
     pipe = build_graphics_pipeline(key, layout);
     if (pipe) {
