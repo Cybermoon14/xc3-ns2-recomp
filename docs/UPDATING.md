@@ -1,48 +1,50 @@
 # Launcher updates, runtime migration, and recovery
 
-## Independent Launcher & Runtime Versioning
+## Check the launcher and runtime versions separately
 
-Starting in `v0.2.3-preview`, Project Ouroboros tracks three version numbers independently:
+**Home** and **Diagnostics** show three independent versions:
 
-- **Launcher version** (currently `v0.2.4-preview`): WPF UI, installer scripts, Smart Updater, and packaging.
-- **Installed Runtime version** (currently `v0.2.0-preview`): the locally compiled native `xc3.exe` runtime.
-- **Game version** (`3.0.0`): Xenoblade Chronicles 3 — Nintendo Switch 2 Edition.
+| Component | What it identifies | In [v0.2.5-preview](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.5-preview) |
+| --- | --- | --- |
+| Launcher | The portable Windows launcher, installer, and Smart Updater | `v0.2.5-preview` |
+| Installed Runtime | The native `xc3.exe` built in your game folder | `v0.2.1-preview` after upgrading |
+| Game | The supported Xenoblade Chronicles 3 Nintendo Switch 2 Edition game data | `3.0.0` |
 
-Because `v0.2.1-preview` through `v0.2.4-preview` are **launcher-only** (`scope: "launcher"`) releases, updating from `v0.2.0`–`v0.2.3` to `v0.2.4-preview` does **not** recompile `xc3.exe` or touch your game data, saves, mods, or shader pack.
+Opening a new launcher does not change your installed runtime. Check the [release notes](https://github.com/Cybermoon14/xc3-ns2-recomp/releases) for the version pair and package type before updating:
 
-## Upgrade from v0.1.0-preview, v0.1.1-preview, or v0.1.2-preview to `v0.2.4-preview` (Runtime `v0.2.0-preview`)
+- **Launcher-only update (`scope: "launcher"`):** Use **Updates** if it offers a signed incremental package for your current launcher. It updates the launcher without rebuilding `xc3.exe`. The signed full package remains available as a fallback.
+- **Runtime upgrade (`scope: "launcher+runtime"`):** Use the signed full portable package, then run **Upgrade Runtime** for your existing game folder. An incremental launcher ZIP cannot update the native runtime. This is the path for `v0.2.5-preview`.
 
-The `v0.2.x` series introduces major native runtime improvements (P3 performance optimizations, fixed native `1920×1080` policy, universal RomFS mods, external save migration, and the integrated NVIDIA dependency manager). A launcher-only incremental update from `v0.1.x` is **not** sufficient because the native `xc3.exe` executable must be rebuilt locally to `v0.2.0-preview`.
+## Upgrade an existing installation to v0.2.5-preview
 
-Your existing prepared game data, saves, mods, controller prompts, verified `30,776`-entry shader pack, and `128` verified `/O1` cold CPU objects are reused automatically — you do **not** need to re-extract your NUP or regenerate shaders.
+You do not need to reinstall the game. These steps apply to existing `v0.2.0-preview` runtimes and supported legacy `v0.1.x` installations.
 
-### Recommended upgrade steps
+1. **Close the game and the old launcher.** Keep the existing game installation and its `_toolchain` directory where they are.
+2. From the [v0.2.5-preview release](https://github.com/Cybermoon14/xc3-ns2-recomp/releases/tag/v0.2.5-preview), download `xc3-ns2-recomp-v0.2.5-preview-windows-x64.zip` and verify its SHA-256 against the `SHA256SUMS.txt` from the same release.
+3. **Extract the full ZIP into a new, separate launcher folder.** Do not extract it over the game installation. Keep the old launcher folder until you have verified the upgrade.
+4. Open the new `xc3-launcher.exe` and select your **existing game installation folder** if it was not detected. Use **Installation** to reselect it if needed.
+5. On **Home**, click **Upgrade Runtime to v0.2.1-preview**. Wait for the upgrade to finish. The launcher verifies and reuses compatible prepared data, lifted CPU objects, the shader pack and pipeline caches. It rebuilds and relinks the native runtime without a full game reinstall. Saves, mods, controller artwork, NVIDIA dependencies, and settings are preserved.
+6. In **Home** or **Diagnostics**, verify both versions: **Launcher `v0.2.5-preview`** and **Installed Runtime `v0.2.1-preview`**. Then launch the game. If the runtime still shows an older version, opening the new launcher alone did not finish the upgrade.
 
-1. **Close Xenoblade Chronicles 3 (`xc3.exe`) and your previous launcher.** Keep your existing game folder and `_toolchain` directory in place.
-2. **Download and verify the full `xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip` package** against `SHA256SUMS.txt`.
-3. **Extract the complete ZIP into a separate portable launcher folder.** Keep your previous launcher folder until the upgraded installation is verified.
-4. **Open the new `xc3-launcher.exe`.** It automatically picks up your previously selected installation folder (or re-select it under **Installation**).
-   - **Diagnostics** and **Home** distinguish your **Launcher version (`v0.2.4-preview`)**, **Installed Runtime version (`Legacy (< v0.2.0-preview)` → `v0.2.0-preview`)**, and **Game version (`3.0.0`)**. The launcher will never claim you are running the `v0.2.0-preview` runtime until the local runtime upgrade completes.
-5. **Click `Upgrade Runtime to v0.2.0-preview`** on the **Home** page (or run via CLI: `toolchain\python\python.exe -B launcher\backend.py upgrade-runtime "<install-dir>" "<install-dir>\_toolchain\toolchain.local.json"`).
-   - Verifies existing game files and shader pack integrity.
-   - Reuses all `128` verified `/O1` cold CPU objects and recompiles only the `25` hot lifted shards at `/O2` using automatic `x86-64-v3` / `x86-64` host detection.
-   - Compiles, links, and `--link-audit`s the new `v0.2.0-preview` `xc3.exe` in an isolated staging directory before modifying live files.
-   - Safely merges P3 defaults (`gpl_cold = 0`, `mirror_granule_mb = 128`, `mirror_max_bind_mb = 256`, `p3_rec_dedup = 1`, `mirror_valid_s = 20`, `shader_pack_write = 0`, `mod_vs_zprepass_align = 1`) into `nxrt.ini` while preserving your language, upscaler, audio, controller, and mod settings.
-   - Updates `ouroboros-install.json` (`"runtime_version": "0.2.0-preview"`) only after post-upgrade verification passes.
-6. **Automatic rollback on failure:** If the upgrade is canceled or fails at any step, the previous `xc3.exe`, `nxrt.ini`, `relr.tsv`, and `ouroboros-install.json` are restored automatically from `.runtime-upgrade-backup`.
+### Command-line alternative
 
-## Automatic Notifications & Signed Updates
+From the extracted launcher directory, use the existing installation and its valid toolchain descriptor:
 
-Starting in `v0.2.2-preview`, the launcher performs a lightweight, non-blocking update check against official GitHub Releases at startup (enabled by default; can be toggled off anytime on **Updates**) and displays an inline notification banner on **Home** when a newer signed release is available. Checking never requires a GitHub account, and downloading or applying an update always requires your explicit confirmation.
+```powershell
+.\toolchain\python\python.exe -B .\launcher\backend.py upgrade-runtime '<install-dir>' '<install-dir>\_toolchain\toolchain.local.json'
+```
 
-- **Launcher-scoped releases (`compatibility.scope = "launcher"`):** Signed releases offer a small incremental changed-file ZIP (~2.56 MB for `v0.2.4-preview`) and a full ZIP fallback. Both verify the RSA-3072 publisher signature (`43d15f7e6d803843131bc6805c68294a3a0ff547a63d1f2678269350e87d5ab0`) and SHA-256 digests before applying.
-- **Runtime-upgrade releases (`compatibility.scope = "launcher+runtime"`):** Releases that change the native runtime (such as `v0.2.0-preview`) declare `launcher+runtime` scope and publish only the full ZIP. The updater blocks automatic launcher-only replacement and directs you to download the full package and run **Upgrade Runtime**.
+## Automatic notifications and signed packages
+
+The launcher can check the official GitHub releases at startup without blocking the UI. You can change this setting in **Updates**. A check does not download or install anything without your confirmation.
+
+The Smart Updater checks the publisher signature and SHA-256 digests before applying managed updates. For a manual full-package download, use the ZIP and `SHA256SUMS.txt` from the same official release.
 
 ## Recovery
 
-- **Launcher update diagnostics & hand-off (`v0.2.4-preview`):** The updater writes a persistent log to `.ouroboros-update/helper.log` (click **Open helper log** on **Updates** to inspect it) and uses an asynchronous readiness handshake (`.ouroboros-update/helper.ready.json`) before closing the launcher. If `xc3-launcher.exe` is flagged to run as Administrator (`RUNASADMIN` / `WinError 740`), the helper automatically falls back to Win32 `ShellExecuteExW("runas")`; canceling the UAC prompt is reported explicitly as `uac_cancelled`.
-- **Legacy `save/` folders in the launcher root:** In `v0.2.4-preview`, harmless leftover `save/` and `save_backups/` folders inside the launcher directory are preserved untouched instead of blocking updates with `unsafe_destination`.
-- **Recovering from an older `v0.2.0`–`v0.2.3` launcher that cannot self-update:** Download and extract the full `xc3-ns2-recomp-v0.2.4-preview-windows-x64.zip` into a separate portable launcher folder, open `xc3-launcher.exe`, and point it at your existing game installation. Your game data, saves, mods, and `v0.2.0-preview` runtime are preserved without recompilation.
-- **Launcher update rollback:** The updater keeps a durable journal in `.ouroboros-update/journal.json` and backs up changed managed files. Close other launcher windows and the game before applying or recovering. If applying or starting the replacement fails, the helper restores the previous files automatically.
-- **Runtime upgrade recovery:** If power loss or termination interrupts a runtime upgrade mid-swap, re-running `upgrade-runtime` automatically detects `.runtime-upgrade-backup/state.json` and restores the previous working installation before retrying.
-- Use **Diagnostics** to verify installation health or export sanitized diagnostics. Keep your game folder, saves, mods, and `_toolchain` files intact during recovery.
+- **The old updater says `unsafe_destination`, fails to restart, or refuses a modified managed file:** Keep your existing game installation intact and follow the full-package steps above. Do not delete `save/` or `save_backups/` or disable integrity checks to get past an update error.
+- **The launcher does not reopen or Windows prompts for elevation:** In the newer launcher, use **Updates → Open helper log** or inspect `.ouroboros-update/helper.log`. The helper handles the `RUNASADMIN` / `WinError 740` restart path. Canceling the UAC prompt is recorded as `uac_cancelled`.
+- **Launcher update rolled back:** Check the helper log and `.ouroboros-update/journal.json`. A rollback is not a successful update; confirm the installed launcher version before retrying.
+- **Runtime upgrade was interrupted:** Keep `.runtime-upgrade-backup` intact. Rerun **Upgrade Runtime** from the new launcher; it checks for interrupted runtime swaps and restores the previous state before retrying. If it still fails, export diagnostics rather than deleting the game folder or build checkpoints.
+
+See [Troubleshooting](TROUBLESHOOTING.md) for other installation or gameplay issues. Remove personal paths, usernames, and private information from diagnostics before sharing them. Never attach game files, keys, or saves.
