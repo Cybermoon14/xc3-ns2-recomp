@@ -132,6 +132,19 @@ def main() -> None:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     patch(args.gfx / "vk_device.cpp", args.out / "vk_device.cpp", [
+        ('    avail.features.robustBufferAccess = VK_FALSE;',
+         '''    // Opt-in for repeatable invalid GPU reads. Keep NVN update-after-bind legal.
+    const bool request_bounds = config_get_bool("gfx", "robust_buffer_access", false);
+    bool allow_bounds = false;
+    if (request_bounds && avail.features.robustBufferAccess) {
+        VkPhysicalDeviceVulkan12Properties props12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &props12};
+        vkGetPhysicalDeviceProperties2(physical_, &props);
+        allow_bounds = props12.robustBufferAccessUpdateAfterBind == VK_TRUE;
+    }
+    avail.features.robustBufferAccess = allow_bounds ? VK_TRUE : VK_FALSE;
+    if (request_bounds)
+        NXLOG_I(kTag, "Issue 16: robustBufferAccess %s", allow_bounds ? "enabled" : "unsupported with update-after-bind");'''),
         *address_binding_changes(),
         ('namespace nxrt::gfx {', 'namespace ouroboros { [[noreturn]] void exit_after_device_loss(); }\n\nnamespace nxrt::gfx {'),
         terminal_loss_change(args.gfx / "vk_device.cpp"),
