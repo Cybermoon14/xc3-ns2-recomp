@@ -2475,7 +2475,8 @@ public partial class MainWindow
     private async Task InspectSaveSourceAsync(string sourcePath)
     {
         if (string.IsNullOrWhiteSpace(sourcePath)) return;
-        if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath)) return;
+        pendingSavePreview = null;
+        pendingSaveSource = null;
         if (await Run("save-inspect", folder, sourcePath) is { } res)
         {
             pendingSaveSource = sourcePath;
@@ -2604,7 +2605,7 @@ public partial class MainWindow
                     Margin = new Thickness(0, 0, 10, 0),
                     FontWeight = FontWeights.SemiBold
                 });
-                var rootBox = new ComboBox { MinWidth = 340, Style = ResStyle("ThemedComboBox") };
+                var rootBox = new ComboBox { MinWidth = 340 };
                 foreach (var kv in rootChoices)
                 {
                     var relRoot = kv.Value.GetProperty("relative_root").GetString() ?? ".";
@@ -2667,7 +2668,7 @@ public partial class MainWindow
                     Margin = new Thickness(0, 0, 10, 0),
                     FontWeight = FontWeights.SemiBold
                 });
-                var acctBox = new ComboBox { MinWidth = 340, Style = ResStyle("ThemedComboBox") };
+                var acctBox = new ComboBox { MinWidth = 340 };
                 foreach (var a in acctArr.EnumerateArray())
                 {
                     var u = a.GetProperty("uid").GetString() ?? activeUid;

@@ -741,11 +741,13 @@ public partial class MainWindow : Window
                 Child = new TextBlock
                 {
                     Text = statusText,
+                    TextWrapping = TextWrapping.Wrap,
                     FontSize = 13,
                     Foreground = statusIsError ? HexBrush("#F6A4B5") : HexBrush("#D6E8FF")
                 }
             };
-            Page.Children.Add(bannerBorder);
+            if (current == "Saves" && statusIsError) Page.Children.Insert(0, bannerBorder);
+            else Page.Children.Add(bannerBorder);
         }
 
         rendering = false;
@@ -877,6 +879,13 @@ public partial class MainWindow : Window
             if (task.ExitCode != 0 || last == null)
             {
                 var errDetail = string.IsNullOrWhiteSpace(details) ? (last ?? "Process exited without output.") : details;
+                if (command is "save-inspect" or "save-import" or "save-restore")
+                {
+                    statusText = T("Saves") + " · " + errDetail;
+                    statusIsError = true;
+                    Viewport.ScrollToTop();
+                    return null;
+                }
                 var activityTail = log.ToString();
                 var firstLine = ExtractMeaningfulErrorLine(activityTail + "\\n" + errDetail);
                 SetInstallError(
