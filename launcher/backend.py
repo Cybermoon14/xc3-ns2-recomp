@@ -22,8 +22,9 @@ from win_process import ProcessEnumerationError, is_process_running
 TITLE = "040074f013262001"
 UPGRADE = "010074f013263009"
 VERSION = "3.0.0"
-RUNTIME_VERSION = "0.2.0-preview"
-COMPATIBLE_RUNTIME_PROFILE = "p3-selective-o2"
+RUNTIME_VERSION = "0.2.1-preview"
+COMPATIBLE_RUNTIME_PROFILE = "p3-selective-o2-robust"
+LEGACY_P3_RUNTIME_PROFILE = "p3-selective-o2"
 LEGACY_MISSTAMPED_RUNTIME_VERSIONS = frozenset({"0.2.1-preview", "0.2.2-preview"})
 
 
@@ -38,11 +39,12 @@ def classify_runtime_version(info, integrity_ok=True):
     profile = info.get("runtime_profile") or ""
     if mode != "source-build":
         return ("compatible", runtime_ver, False, False)
-    if runtime_ver == RUNTIME_VERSION:
+    if runtime_ver == RUNTIME_VERSION and profile == COMPATIBLE_RUNTIME_PROFILE:
         return ("compatible", runtime_ver, False, False)
-    # Safe migration for valid P3 runtimes whose marker was mis-stamped with a launcher-only 0.2.x tag.
-    if runtime_ver in LEGACY_MISSTAMPED_RUNTIME_VERSIONS and profile == COMPATIBLE_RUNTIME_PROFILE:
-        return ("compatible", RUNTIME_VERSION, False, True)
+    # Earlier v0.2.1/v0.2.2 launcher releases mis-stamped v0.2.0-preview P3 runtimes;
+    # normalize their reported version so users clearly see the upgrade to v0.2.1-preview.
+    if runtime_ver in LEGACY_MISSTAMPED_RUNTIME_VERSIONS and profile == LEGACY_P3_RUNTIME_PROFILE:
+        return ("upgrade_required", "0.2.0-preview", True, False)
     return ("upgrade_required", runtime_ver, True, False)
 ARH_SHA256 = "cb60bc0cd3e7b273a560646d3c4f9e3db75d2711909949b57fc09ebdcd2d459f"
 BASELINE = "1a0e171faa2dc496b771ee2dd2f9c392a130590dae5cc838ea471e4f47d7b1b2"

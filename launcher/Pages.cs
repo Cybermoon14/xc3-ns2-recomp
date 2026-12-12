@@ -433,7 +433,7 @@ public partial class MainWindow
             });
             migStack.Children.Add(new TextBlock
             {
-                Text = $"This installation is still running an earlier native runtime. Upgrade in place to activate v{CurrentRuntimeVersion()} P3 performance, fixed 1080p policy, and config defaults. Prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU objects are preserved with automatic rollback on failure.",
+                Text = $"This installation is still running an earlier native runtime. Upgrade in place to activate v{CurrentRuntimeVersion()} Vulkan stability fixes, buffer-access robustness, improved pipeline fallback, and P3 defaults. Prepared game data, saves, mods, controller prompts, verified shaders, and compatible CPU objects are reused automatically with rollback on failure.",
                 FontSize = 12.5, Foreground = ResBrush("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 12)
             });
@@ -2973,7 +2973,7 @@ public partial class MainWindow
         });
         brandStack.Children.Add(new TextBlock
         {
-            Text = $"Native Windows x86-64 static recompilation targeting Xenoblade Chronicles 3 Nintendo Switch 2 Edition (v3.0.0) · Launcher v{CurrentPackageVersion()}",
+            Text = $"Native Windows x86-64 static recompilation targeting Xenoblade Chronicles 3 Nintendo Switch 2 Edition (v3.0.0) · Launcher v{CurrentPackageVersion()} · Runtime v{CurrentRuntimeVersion()}",
             FontSize = 13, Foreground = ResBrush("TextSecondaryBrush"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 6)
         });
         brandStack.Children.Add(new TextBlock

@@ -114,7 +114,7 @@
                   <TextBlock x:Name="SidebarStatus" FontSize="12" FontWeight="SemiBold"
                              Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <TextBlock x:Name="SidebarVersion" Text="Launcher v0.2.0-preview  ·  Win x64"
+                <TextBlock x:Name="SidebarVersion" Text="Launcher v0.2.5-preview  ·  Win x64"
                            FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
               </StackPanel>
             </Border>

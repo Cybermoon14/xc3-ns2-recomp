@@ -161,14 +161,21 @@ public partial class MainWindow
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("launcher_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.2.4-preview" : "0.2.4-preview";
+            ? version.GetString() ?? "0.2.5-preview" : "0.2.5-preview";
     }
 
     private string CurrentRuntimeVersion()
     {
         var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
         return info != null && info.TryGetValue("runtime_version", out var version) && version.ValueKind == JsonValueKind.String
-            ? version.GetString() ?? "0.2.0-preview" : "0.2.0-preview";
+            ? version.GetString() ?? "0.2.1-preview" : "0.2.1-preview";
+    }
+
+    private string CurrentRuntimeProfile()
+    {
+        var info = Read<Dictionary<string, JsonElement>>(Path.Combine(AppContext.BaseDirectory, "BUILD_INFO.json"));
+        return info != null && info.TryGetValue("runtime_profile", out var profile) && profile.ValueKind == JsonValueKind.String
+            ? profile.GetString() ?? "p3-selective-o2-robust" : "p3-selective-o2-robust";
     }
 
     private void InitializeUpdatePreferences(LauncherState? state)

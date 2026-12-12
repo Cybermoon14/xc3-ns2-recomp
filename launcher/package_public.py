@@ -19,7 +19,7 @@ from package_qol import CMAKE_STORE_TEMPLATE, deterministic_zip_time, write_dete
 ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
-DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview RELEASE_NOTES_v0.2.1-preview RELEASE_NOTES_v0.2.2-preview RELEASE_NOTES_v0.2.3-preview RELEASE_NOTES_v0.2.4-preview runtime-defaults".split())
+DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview RELEASE_NOTES_v0.2.1-preview RELEASE_NOTES_v0.2.2-preview RELEASE_NOTES_v0.2.3-preview RELEASE_NOTES_v0.2.4-preview RELEASE_NOTES_v0.2.5-preview runtime-defaults".split())
 TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution patch_vulkan_device_loss".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
@@ -38,6 +38,7 @@ REQUIRED = (
     "runtime/windows_native/CMakeLists.txt", "runtime/first_boot/boot.cpp",
     "runtime/first_boot/controller_prompts.cpp", "runtime/first_boot/xc3_play_ui.cpp",
     "runtime/first_boot/xc3_scene_resolution.cpp", "runtime/first_boot/xc3_scene_resolution.h",
+    "runtime/first_boot/xc3_fault_trace.h",
     "scripts/build_lifted_r3.py", "scripts/train_r3_pgo.py",
     "tools/audit_nup.py", "tools/prepare_controller_prompts.py", "tools/preflight.py", "tools/r6_bc7_bridge.cpp",
     "tools/lift_profile.py", "tools/nxrecomp_bootstrap.py",
@@ -86,7 +87,7 @@ def source_file(path):
     return prefix=="tools" and path.stem in TOOLS
 
 
-def package(release,export,archive,portable_toolchain=None,version="0.2.4-preview"):
+def package(release,export,archive,portable_toolchain=None,version="0.2.5-preview"):
     updates.version_key(version)
     if export.exists() or archive.exists():
         raise ValueError("Select a new source export and archive path.")
@@ -146,7 +147,7 @@ def package(release,export,archive,portable_toolchain=None,version="0.2.4-previe
     summary={
         "launcher_version":version,
         "runtime_version":backend_meta.RUNTIME_VERSION,
-        "runtime_profile":"p3-selective-o2",
+        "runtime_profile":backend_meta.COMPATIBLE_RUNTIME_PROFILE,
         "game_version":backend_meta.VERSION,
         "source_commit":head,
         "scope":"self-contained Windows preview with portable toolchain",
@@ -179,14 +180,15 @@ def package(release,export,archive,portable_toolchain=None,version="0.2.4-previe
         "3. Open Installation, select your authorized plaintext NUP or extracted dump (exefs + content),\n"
         "   and choose an empty or resumable destination folder (~40 GiB free for NUP, ~8 GiB for dump).\n"
         "4. Click Install Game. No manual developer tools, PATH edits, or PowerShell commands are required.\n\n"
-        "UPGRADING FROM v0.1.0-preview / v0.1.1-preview / v0.1.2-preview\n"
-        "v0.2.0-preview includes major native runtime improvements (P3 performance, fixed 1080p policy,\n"
-        "universal RomFS mods, external save import, and the integrated NVIDIA dependency manager).\n"
+        "UPGRADING EXISTING INSTALLATIONS (v0.1.x OR v0.2.0-preview–v0.2.4-preview)\n"
+        f"v{version} includes native runtime v{backend_meta.RUNTIME_VERSION} stability fixes (Vulkan buffer-access\n"
+        "robustness, GPU resource lifetime and mirror invalidation fixes, non-deferring graphics pipeline\n"
+        "fallback, and a launcher save-manager fix).\n"
         "1. Close the game and old launcher. Keep your existing game folder, saves, mods, and shaders.\n"
         "2. Extract this full ZIP into a separate launcher folder and open xc3-launcher.exe.\n"
-        "3. Select your existing game folder and click Upgrade Runtime to v0.2.0-preview.\n"
-        "   Prepared game data, saves, mods, controller prompts, verified shaders, and 128 cold CPU\n"
-        "   objects are reused automatically; only the 25 hot shards and native runtime are rebuilt.\n\n"
+        f"3. Select your existing game folder and click Upgrade Runtime to v{backend_meta.RUNTIME_VERSION}.\n"
+        "   Prepared game data, saves, mods, controller prompts, verified shaders, and compatible CPU\n"
+        "   objects are reused automatically; only the native runtime is rebuilt and relinked.\n\n"
         "Documentation: docs\\QUICKSTART.md, docs\\UPDATING.md, docs\\MODS.md, docs\\STEAM.md, docs\\TROUBLESHOOTING.md\n"
         "Manifest:      DEPENDENCIES.json, BUILD_INFO.json, SHA256SUMS.txt\n"
         "Repository:    https://github.com/Cybermoon14/xc3-ns2-recomp\n"
@@ -230,6 +232,6 @@ if __name__=="__main__":
     cli.add_argument("export",type=Path)
     cli.add_argument("archive",type=Path)
     cli.add_argument("--portable-toolchain",type=Path,default=None)
-    cli.add_argument("--version", default="0.2.4-preview")
+    cli.add_argument("--version", default="0.2.5-preview")
     args=cli.parse_args()
     package(args.release,args.export,args.archive,args.portable_toolchain,args.version)

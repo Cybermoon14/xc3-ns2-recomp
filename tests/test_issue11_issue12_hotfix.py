@@ -65,16 +65,25 @@ class TestIssue11Timestamps(unittest.TestCase):
 
 
 class TestIssue12RuntimeVersioning(unittest.TestCase):
-    def test_valid_v020_runtime_with_v023_launcher_requires_no_upgrade(self):
-        marker = {"mode": "source-build", "runtime_version": "0.2.0-preview", "runtime_profile": "p3-selective-o2"}
+    def test_valid_v021_runtime_requires_no_upgrade(self):
+        marker = {
+            "mode": "source-build",
+            "runtime_version": backend.RUNTIME_VERSION,
+            "runtime_profile": backend.COMPATIBLE_RUNTIME_PROFILE,
+        }
         state, ver, upgrade, repair_meta = backend.classify_runtime_version(marker, integrity_ok=True)
-        self.assertEqual((state, ver, upgrade, repair_meta), ("compatible", "0.2.0-preview", False, False))
+        self.assertEqual((state, ver, upgrade, repair_meta), ("compatible", backend.RUNTIME_VERSION, False, False))
 
-    def test_misstamped_v021_or_v022_p3_runtime_migrates_without_rebuild(self):
+    def test_v020_and_misstamped_v021_or_v022_p3_runtimes_require_upgrade(self):
+        v020_marker = {"mode": "source-build", "runtime_version": "0.2.0-preview", "runtime_profile": "p3-selective-o2"}
+        self.assertEqual(
+            backend.classify_runtime_version(v020_marker, integrity_ok=True),
+            ("upgrade_required", "0.2.0-preview", True, False),
+        )
         for tag in ("0.2.1-preview", "0.2.2-preview"):
             marker = {"mode": "source-build", "runtime_version": tag, "runtime_profile": "p3-selective-o2"}
             state, ver, upgrade, repair_meta = backend.classify_runtime_version(marker, integrity_ok=True)
-            self.assertEqual((state, ver, upgrade, repair_meta), ("compatible", "0.2.0-preview", False, True))
+            self.assertEqual((state, ver, upgrade, repair_meta), ("upgrade_required", "0.2.0-preview", True, False))
 
     def test_legacy_v01x_runtime_requires_upgrade(self):
         marker = {"mode": "source-build", "version": "3.0.0"}
@@ -82,14 +91,37 @@ class TestIssue12RuntimeVersioning(unittest.TestCase):
         self.assertEqual((state, ver, upgrade, repair_meta), ("upgrade_required", "legacy-v0.1.x", True, False))
 
     def test_corrupt_or_missing_artifacts_require_repair_not_compatible(self):
-        marker = {"mode": "source-build", "runtime_version": "0.2.0-preview", "runtime_profile": "p3-selective-o2"}
+        marker = {
+            "mode": "source-build",
+            "runtime_version": backend.RUNTIME_VERSION,
+            "runtime_profile": backend.COMPATIBLE_RUNTIME_PROFILE,
+        }
         state, ver, upgrade, repair_meta = backend.classify_runtime_version(marker, integrity_ok=False)
-        self.assertEqual((state, ver, upgrade, repair_meta), ("repair_required", "0.2.0-preview", False, False))
+        self.assertEqual((state, ver, upgrade, repair_meta), ("repair_required", backend.RUNTIME_VERSION, False, False))
 
     def test_csharp_uses_current_runtime_version_not_launcher_version(self):
         flow = (ROOT / "launcher" / "InstallationFlow.cs").read_text(encoding="utf-8")
         self.assertIn("CurrentRuntimeVersion()", flow)
+        self.assertIn("CurrentRuntimeProfile()", flow)
         self.assertNotIn("string.Equals(marker.Runtime_Version, CurrentPackageVersion()", flow)
+
+    def test_merge_nxrt_config_applies_issue16_defaults_and_preserves_user_prefs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / "nxrt.ini"
+            ini.write_text(
+                "[system]\nlanguage = Japanese\n\n[dlss]\nupscaler = dlss\n\n[nvn]\ngpl_cold = 1\ngpl_async = 1\n\n[gfx]\nvma_tex_pool = 1\n",
+                encoding="utf-8",
+            )
+            summary = clean_install.merge_nxrt_config(ini)
+            merged = ini.read_text(encoding="utf-8")
+            self.assertIn("language = Japanese", merged)
+            self.assertIn("upscaler = dlss", merged)
+            self.assertIn("gpl_cold = 0", merged)
+            self.assertIn("gpl_async = 0", merged)
+            self.assertIn("guard_buffer_ranges = 1", merged)
+            self.assertIn("fault_address_bindings = 0", merged)
+            self.assertTrue(any("gpl_async" in item for item in summary["updated"]))
+            self.assertTrue(any("guard_buffer_ranges" in item for item in summary["added"]))
 
 
 if __name__ == "__main__":

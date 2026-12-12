@@ -813,11 +813,9 @@ public partial class MainWindow
         if (marker == null || integrityFault) return false;
         if (!string.Equals(marker.Mode, "source-build", StringComparison.OrdinalIgnoreCase)) return false;
         var targetRuntime = CurrentRuntimeVersion();
-        if (string.Equals(marker.Runtime_Version, targetRuntime, StringComparison.OrdinalIgnoreCase)) return false;
-        // Compatible P3 runtimes whose marker was mis-stamped with a launcher-only 0.2.x version do not need a rebuild.
-        if (string.Equals(marker.Runtime_Profile, "p3-selective-o2", StringComparison.OrdinalIgnoreCase)
-            && (string.Equals(marker.Runtime_Version, "0.2.1-preview", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(marker.Runtime_Version, "0.2.2-preview", StringComparison.OrdinalIgnoreCase)))
+        var targetProfile = CurrentRuntimeProfile();
+        if (string.Equals(marker.Runtime_Version, targetRuntime, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(marker.Runtime_Profile, targetProfile, StringComparison.OrdinalIgnoreCase))
             return false;
         return true;
     }
@@ -825,6 +823,10 @@ public partial class MainWindow
     private string InstalledRuntimeLabel(InstallMarker? marker)
     {
         if (marker == null) return "Not installed";
+        if (string.Equals(marker.Runtime_Profile, "p3-selective-o2", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(marker.Runtime_Version, "0.2.1-preview", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(marker.Runtime_Version, "0.2.2-preview", StringComparison.OrdinalIgnoreCase)))
+            return "v0.2.0-preview";
         if (!string.IsNullOrWhiteSpace(marker.Runtime_Version)) return $"v{marker.Runtime_Version}";
         return string.Equals(marker.Mode, "source-build", StringComparison.OrdinalIgnoreCase)
             ? "Legacy (< v0.2.0-preview)"

@@ -125,6 +125,7 @@ def author_runtime(old, full, output, expected_old):
         release_info = U.parse(candidate.read("BUILD_INFO.json"))
         if U.version_key(base_info["launcher_version"]) >= U.version_key(release_info["launcher_version"]):
             raise ValueError("Target release version must be newer than the baseline")
+    runtime_ver = release_info.get("runtime_version") or release_info["launcher_version"]
     data = {
         "schema": 1,
         "version": "v" + release_info["launcher_version"],
@@ -133,8 +134,8 @@ def author_runtime(old, full, output, expected_old):
         "min_updater": release_info["launcher_version"],
         "compatibility": {
             "scope": "launcher+runtime",
-            "migrations": ["runtime-rebuild-v0.2.0", "config-merge-v0.2.0"],
-            "invalidates": ["native-runtime", "hot-cpu-shards"],
+            "migrations": [f"runtime-rebuild-v{runtime_ver}", f"config-merge-v{runtime_ver}"],
+            "invalidates": ["native-runtime"],
             "rollback": "backup-and-restore",
         },
         "assets": [

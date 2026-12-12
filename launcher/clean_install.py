@@ -304,7 +304,7 @@ def restore_source_file(root, name, manifest):
         content = defaults.read_text(encoding="utf-8").rstrip()
         content += f"\n\n[nvn]\nshader_cache = {cache}\n"
         content += "gob_switch1 = 1\ntex_preupload = 1\nmultipool_snap = 1\nmultipool_strict_sync = 0\n"
-        content += "tex_prep_mb = 192\nmirror_valid_s = 20\ngpl_cold = 0\n"
+        content += "tex_prep_mb = 192\nmirror_valid_s = 20\ngpl_cold = 0\ngpl_async = 0\n"
         content += "mirror_granule_mb = 128\nmirror_max_bind_mb = 256\np3_rec_dedup = 1\n"
         content += "mirror_capture = auto\nfront_face_mode = 0\nmirror_gfx_storage_writeback = 0\n"
         content += "shader_preload_mb = 256\nshader_preload_threads = 2\n"
@@ -748,7 +748,7 @@ def prepare_installation(source, dest, descriptor, tools, backend, stop_after_li
                          encoding="utf-8", newline="\n")
     candidate.replace(catalog)
     result={"mode":"source-build","version":backend.VERSION,"runtime_version":backend.RUNTIME_VERSION,
-            "runtime_profile":"p3-selective-o2","host_march":host_march,"program":backend.TITLE,
+            "runtime_profile":backend.COMPATIBLE_RUNTIME_PROFILE,"host_march":host_march,"program":backend.TITLE,
             "exe":str(compiled),"exe_sha256":backend.digest(compiled),"media":str(media),"media_sha256":media_hashes,
             "shader_pack":str(shaders/"shaders.preload.pack"),"shader_pack_sha256":corpus["pack_sha256"],
             "shader_catalog_sha256":digest(catalog),"relr_sha256":digest(audit/"relr.tsv"),
@@ -790,6 +790,7 @@ P3_CONFIG_POLICY = (
     ("nvn", "tex_prep_mb", "192", ()),
     ("nvn", "mirror_valid_s", "20", ("120",)),
     ("nvn", "gpl_cold", "0", ("1", "true")),
+    ("nvn", "gpl_async", "0", ("1", "true")),
     ("nvn", "mirror_granule_mb", "128", ("32",)),
     ("nvn", "mirror_max_bind_mb", "256", ("64",)),
     ("nvn", "p3_rec_dedup", "1", ()),
@@ -804,6 +805,8 @@ P3_CONFIG_POLICY = (
     ("memory", "vamm_lazy_commit", "1", ()),
     ("gfx", "vma_tex_pool", "1", ()),
     ("gfx", "frames_in_flight", "2", ()),
+    ("gfx", "guard_buffer_ranges", "1", ()),
+    ("gfx", "fault_address_bindings", "0", ()),
     ("media", "hwdec", "1", ()),
     ("media", "hwdec_backend", "auto", ()),
     ("am", "resolution", "1920x1080", ()),
@@ -1032,7 +1035,7 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
             if cpu_manifest.get("verified_objects") != 153 or cpu_manifest.get("failed_shards") != 0:
                 raise ValueError("Upgraded CPU object build_manifest did not verify all 153 objects.")
 
-            print("[UPGRADE 3/4] Compiling & auditing v0.2.0-preview P3 native runtime in staging...", flush=True)
+            print(f"[UPGRADE 3/4] Compiling & auditing v{backend.RUNTIME_VERSION} native runtime in staging...", flush=True)
             backend.check_cancel()
             backend.check_idle()
             staged_link = stage_dir / "link"
@@ -1071,12 +1074,12 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
                 native_args.extend(["-Glslang", str(tools["Glslang"])])
             res = subprocess.run(native_args, cwd=source_root, env=env)
             if res.returncode != 0:
-                raise ValueError(f"v0.2.0-preview runtime compilation failed with exit code {res.returncode}.")
+                raise ValueError(f"v{backend.RUNTIME_VERSION} runtime compilation failed with exit code {res.returncode}.")
 
             staged_exe = staged_link / "native/xc3.exe"
             staged_encoder = staged_link / "texture-tools/r8_bc7.dll"
             if not staged_exe.is_file() or not staged_encoder.is_file():
-                raise ValueError("Staged v0.2.0-preview runtime build is incomplete.")
+                raise ValueError(f"Staged v{backend.RUNTIME_VERSION} runtime build is incomplete.")
 
             relr_cmd = [
                 sys.executable, "-B", str(source_root / "tools/m4_relocations.py"),
@@ -1090,7 +1093,7 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
             audit_res = subprocess.run([str(staged_exe), str(exefs), str(content), "--link-audit"],
                                        cwd=staged_audit, env=env)
             if audit_res.returncode != 0 or not (staged_audit / "boot.log").is_file():
-                raise ValueError(f"New v0.2.0-preview executable failed --link-audit (exit {audit_res.returncode}).")
+                raise ValueError(f"New v{backend.RUNTIME_VERSION} executable failed --link-audit (exit {audit_res.returncode}).")
 
             print("[UPGRADE 4/4] Merging configuration, activating runtime, and verifying integrity...", flush=True)
             backend.check_cancel()
@@ -1123,7 +1126,7 @@ def upgrade_installation(dest: Path, descriptor: Path, backend) -> dict[str, obj
                 "mode": "source-build",
                 "version": backend.VERSION,
                 "runtime_version": backend.RUNTIME_VERSION,
-                "runtime_profile": "p3-selective-o2",
+                "runtime_profile": backend.COMPATIBLE_RUNTIME_PROFILE,
                 "host_march": host_march,
                 "migrated_from_runtime": previous_runtime,
                 "program": backend.TITLE,

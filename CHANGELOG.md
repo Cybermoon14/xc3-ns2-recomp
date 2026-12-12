@@ -2,6 +2,15 @@
 
 All notable changes to **Project Ouroboros (`xc3-ns2-recomp`)** are documented here.
 
+## [0.2.5-preview] — Vulkan Stability & Runtime Hotfix (Runtime v0.2.1-preview)
+
+- **Vulkan buffer-access robustness (Issue #16):** Enabled Vulkan `robustBufferAccess2` protection (`[gfx] guard_buffer_ranges = 1`) when supported by the GPU and driver with `robustBufferAccessUpdateAfterBind`, falling back safely to the original policy on unsupported hardware without enabling unsupported features.
+- **GPU resource lifetime & mirror invalidation fixes:** Fixed stale P3 per-submission mirror memoization across overlapping chunk invalidations, protected reserved pool jobs and pending submissions during deferred destruction, prevented reentrant destruction during command recording, and added capture-generation checks during replay and import recovery.
+- **Correctness-preserving graphics pipeline fallback:** Switched default graphics pipeline lookup to non-deferring first-use mode (`[nvn] gpl_async = 0`) while keeping whole-pipeline prewarm, GPL workers, and upgrades parallel, preventing temporary missing rendering while pipelines are being compiled and retrying failed builds instead of poisoning pipeline keys.
+- **Terminal Vulkan device-loss handling & diagnostics:** Retained the first device-loss report, stopped further submissions and false completion/FPS logging, exited with recovery code `0x4F42` mapped to localized launcher recovery guidance, persisted `LAUNCH_EXIT` diagnostics, and kept heavy address-binding tracing off by default (`[gfx] fault_address_bindings = 0`).
+- **Launcher save-manager fix:** Fixed a WPF `ResourceReferenceKeyNotFoundException` (`ThemedComboBox`) when previewing imported saves by inheriting the implicit `ComboBox` style, cleared stale previews on new inspections, and surfaced save validation errors clearly.
+- **Independent versioning & transactional runtime upgrade:** Bumped launcher version to `0.2.5-preview` and native runtime version to `0.2.1-preview` (`p3-selective-o2-robust`) while preserving `v3.0.0` game content compatibility and in-place runtime upgrades that reuse existing game data, lifted CPU objects, sealed shader packs, saves, mods, and settings.
+
 ## [0.2.4-preview] — Smart Updater Reliability & Windows Compatibility Hotfix
 
 - **Persistent update helper diagnostics (Issue #13 / BUG-011):** Update helper execution (`apply` / `recover`) now writes a rotating UTF-8 log at `.ouroboros-update/helper.log` that survives launcher exit, exposed directly in the launcher via **Open helper log**.
