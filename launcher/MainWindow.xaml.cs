@@ -940,7 +940,9 @@ public partial class MainWindow : Window
             Build();
             WindowState = WindowState.Minimized;
             await game.WaitForExitAsync();
-            statusText = T("XC3 exit · 0x") + game.ExitCode.ToString("X8", CultureInfo.InvariantCulture);
+            statusText = game.ExitCode == 0x4F42
+                ? T("Vulkan device lost. Restart the game to load your last save. See boot.log for details.")
+                : T("XC3 exit · 0x") + game.ExitCode.ToString("X8", CultureInfo.InvariantCulture);
             statusIsError = game.ExitCode != 0;
             game.Dispose();
             game = null;

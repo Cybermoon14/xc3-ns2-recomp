@@ -431,7 +431,6 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
         "${p3_cmdbuf_tu}"
         "${p3_handles_tu}"
         "${vendor}/runtime/src/gfx/nvn/api_cmd_work.cpp"
-        "${vendor}/runtime/src/gfx/nvn/nvn_gpu.cpp"
         "${vendor}/runtime/src/gfx/nvn/nvn_objects.cpp"
       )
       target_compile_definitions(xc3 PRIVATE OUROBOROS_P3_PERFORMANCE=1)
@@ -449,6 +448,17 @@ MultiPoolSnap<SpoolSnap, SamplerPool> g_spool_multi;
     target_compile_definitions(xc3 PRIVATE OUROBOROS_P1_PERFORMANCE=1)
   endif()
   target_sources(xc3 PRIVATE "${xc3_replay_tu}" "${xc3_ww_tu}" "${xc3_pool_tu}")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(vk_loss_patch "${workspace}/tools/patch_vulkan_device_loss.py")
+  set(vk_gfx "${vendor}/runtime/src/gfx")
+  set(vk_loss_out "${CMAKE_CURRENT_BINARY_DIR}/device_loss")
+  set(vk_loss_sources "${vk_loss_out}/vk_device.cpp" "${vk_loss_out}/vk_renderer.cpp" "${vk_loss_out}/nvn_gpu.cpp")
+  add_custom_command(OUTPUT ${vk_loss_sources}
+    COMMAND "${Python3_EXECUTABLE}" -B "${vk_loss_patch}" --gfx "${vk_gfx}" --out "${vk_loss_out}"
+    DEPENDS "${vk_loss_patch}" "${vk_gfx}/vk_device.cpp" "${vk_gfx}/vk_renderer.cpp"
+            "${vk_gfx}/nvn/nvn_gpu.cpp" VERBATIM)
+  target_sources(xc3 PRIVATE ${vk_loss_sources})
+  target_include_directories(xc3 PRIVATE "${vk_gfx}" "${vk_gfx}/nvn" "${dependencies}/sdl3/include")
   # Keep the existing pipeline cache identity and its on-disk format.
   if(OUROBOROS_P1_PERFORMANCE)
     set(p2_pipeline_patch "${workspace}/tools/patch_p2_pipeline.py")

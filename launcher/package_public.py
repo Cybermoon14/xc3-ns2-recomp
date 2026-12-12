@@ -20,7 +20,7 @@ ROOT=Path(__file__).resolve().parents[1]
 TOP=set(".gitattributes README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CREDITS.md CODE_PROVENANCE.md THIRD_PARTY_NOTICES.md CMakeLists.txt".split())
 PRIVATE_HANDOFF = "contexto_transferencia_atual.md"
 DOCS=set("QUICKSTART BUILD ARCHITECTURE SETTINGS COMPATIBILITY TROUBLESHOOTING MODS LANGUAGES UPDATING STEAM RELEASE_SIGNING STEAM_MANUAL_VALIDATION RELEASE_NOTES_v0.2.0-preview RELEASE_NOTES_v0.2.1-preview RELEASE_NOTES_v0.2.2-preview RELEASE_NOTES_v0.2.3-preview RELEASE_NOTES_v0.2.4-preview runtime-defaults".split())
-TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution".split())
+TOOLS=set("audit_nup audit_m4_resources audit_xc3_corpus audit_xc3_media compare_nso extract_xc3_shader_containers extract_xc3_shaders generate_branding_icon preflight lift_profile nxrecomp_bootstrap lift_sdk_extra_entries m4_relocations stage_m4_content stage_r4_candidate translate_r4_incremental prepare_controller_prompts prepare_m6_deps wilay_prompts r6_bc7_bridge make_ui_catalog shader_parity patch_nvn_shaders patch_p1_performance patch_p2_pipeline patch_p3_performance patch_r3_dispatch patch_r3_graphics_recovery patch_r3_nvn patch_r3_temporal patch_r4_sured patch_r5_stability patch_r6_romfs patch_temporal_probe patch_xc3_scene_resolution patch_vulkan_device_loss".split())
 EXTENSIONS={".py",".cs",".csproj",".cpp",".h",".inc",".md",".txt",".png",".ico",".rc",".json",".xaml",".ps1",".yml",".yaml",".cmake",".csv",".ini",".tsv"}
 REQUIRED = (
     "assets/branding/ouroboros-logo.png", "assets/branding/ouroboros.ico", "resources/windows/xc3.rc",
@@ -44,6 +44,7 @@ REQUIRED = (
     "tools/m4_relocations.py", "tools/shader_parity.py", "tools/translate_r4_incremental.py",
     "tools/patch_nvn_shaders.py", "tools/patch_xc3_scene_resolution.py",
     "tools/patch_p1_performance.py", "tools/patch_p2_pipeline.py", "tools/patch_p3_performance.py",
+    "tools/patch_vulkan_device_loss.py",
     "docs/QUICKSTART.md", "docs/BUILD.md", "docs/runtime-defaults.ini",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "CREDITS.md", "CODE_PROVENANCE.md", "README.md",
     "localization/en-US.json", "localization/ja-JP.json", "localization/pt-BR.json",

@@ -208,7 +208,19 @@ void mirror_chunk_bounds(const Mirror& m, size_t ci, uint64_t* lo, uint64_t* hi)
 }"""
     text = replace_once(text, ens_old, ens_new, "p3_cap_ensure_memo")
 
-    # Bump g_cap_valid_gen on every validity-clearing site.
+    # A newly allocated overlapping chunk clears shared validity bits, even when
+    # the affected range already has a memoized hit in this submission.
+    text = replace_once(
+        text,
+        "        if (p1 > p0) mem::ww::invalidate(m.ww, p0, p1 - p0);",
+        "        if (p1 > p0) {\n"
+        "            mem::ww::invalidate(m.ww, p0, p1 - p0);\n"
+        "            ++g_cap_valid_gen;\n"
+        "        }",
+        "p3_gen_bump_chunk_overlap",
+    )
+
+    # Bump g_cap_valid_gen at the remaining in-submission invalidation sites.
     text = replace_once(
         text,
         "mp->copied_at[static_cast<size_t>(p)] = 0;",

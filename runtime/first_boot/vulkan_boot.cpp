@@ -15,6 +15,9 @@
 
 #include <nxrt/abi.h>
 #include <nxrt/config.h>
+#ifdef OUROBOROS_RUNTIME_V036
+#include <nxrt/diag.h>
+#endif
 #include <nxrt/dispatch.h>
 #include <nxrt/gfx.h>
 #include <nxrt/log.h>
@@ -272,6 +275,7 @@ template<size_t Index>
 void trace_nvn_call(::Ctx* ctx) {
     const auto lr = ctx->x[30];
     if constexpr (Index == 4) {
+        if (device && device->device_lost()) return;
 #ifdef OUROBOROS_PLAY_UI
         nxrt::play::frame_boundary_tick();
         xc3_note_present_frame();
@@ -321,6 +325,18 @@ void unimplemented_nvn(::Ctx* ctx) {
 
 #ifdef OUROBOROS_PLAY_UI
 uint32_t active_gamepad() { return active_pad.load(std::memory_order_relaxed); }
+#endif
+
+#ifdef OUROBOROS_RUNTIME_V036
+[[noreturn]] void exit_after_device_loss() {
+    // Device::note_device_lost has already persisted the first fault. Avoid further
+    // Vulkan calls or a save commit during teardown. Existing save journals recover
+    // decided commits when the game is reopened.
+    nxrt::diag_set_exiting();
+    NXLOG_E("ouroboros", "Vulkan device lost. Restart the game and load the last saved progress.");
+    nxrt::log_flush();
+    std::_Exit(0x4F42); // reported as a graphics failure by the launcher
+}
 #endif
 
 void start_vulkan() {
