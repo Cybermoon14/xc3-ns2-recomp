@@ -131,6 +131,50 @@ def terminal_loss_change(source: Path) -> tuple[str, str]:
     )
 
 
+def retirement_changes(source: Path) -> list[tuple[str, str]]:
+    raw = source.read_text(encoding="utf-8")
+    start = raw.index("void flush_deferred_destroys() {")
+    end = raw.index("void run_on_render_thread(", start)
+    return [
+        ("    std::vector<std::function<void()>> pending_destroy;",
+         """    // Keep the reservation watermark of a released pool, even before its jobs are recorded.
+    bool in_record = false;
+    std::vector<Deferred> pending_destroy;"""),
+        ("    std::vector<std::function<void()>> pend;", "    std::vector<Deferred> pend;"),
+        ("    for (auto& fn : pend) g->deferred.push_back({s, std::move(fn)});",
+         """    for (auto& item : pend)
+        g->deferred.push_back({std::max(s, item.serial), std::move(item.fn)});"""),
+        ("    g->pending_destroy.push_back(std::move(fn));",
+         "    g->pending_destroy.push_back({0, std::move(fn)});"),
+        ("    defer_destroy([p] { pool_gpu_destroy(p); });",
+         """    const uint64_t through = g->reserved.load();
+    std::lock_guard<std::mutex> lk(g->dmu);
+    g->pending_destroy.push_back({through, [p] { pool_gpu_destroy(p); }});
+    g_gauge_deferred.add(1);"""),
+        ("        record(f);",
+         """        // A nested upload may reclaim completed staging slots but must not
+        // destroy a Mirror or invalidate the mirror list being traversed by replay.
+        const bool outer = g->in_record;
+        g->in_record = true;
+        auto finish_record = on_exit([&] { g->in_record = outer; });
+        record(f);"""),
+        ("    while (!g->deferred.empty() && g->deferred.front().serial <= done) {",
+         "    while (!g->in_record && !g->deferred.empty() && g->deferred.front().serial <= done) {"),
+        (raw[start:end], """void flush_deferred_destroys() {
+    if (!g || !on_render_thread() || g->dev->device_lost()) return;
+    flush_batch();
+    if (g->dev->device_lost()) return;
+    // A device idle wait cannot cover recorded-but-unsubmitted or reserved work.
+    // Wait only for published work. Never run arbitrary destructors inside replay.
+    if (g->flushed) wait_serial_blocking(g->flushed);
+    if (g->in_record || g->dev->device_lost()) return;
+    for (int pass = 0; pass < 3; ++pass) retire();
+}
+
+"""),
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gfx", type=Path, required=True)
@@ -139,6 +183,12 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     patch(args.gfx / "vk_device.cpp", args.out / "vk_device.cpp", [
         *address_binding_changes(),
+        ('    b.mapped = info.pMappedData;', '''    b.mapped = info.pMappedData;
+    if (xc3_fault::enabled.load() && size >= xc3_fault::large)
+        xc3_fault::state->describe((uint64_t)b.buffer, size, name, (uint64_t)info.deviceMemory, info.offset, usage);'''),
+        ('    if (b.buffer) { vmaDestroyBuffer', '''    if (b.buffer && b.size >= xc3_fault::large && xc3_fault::enabled.load())
+        xc3_fault::state->release((uint64_t)b.buffer, b.size, xc3_fault::retirement ? "deferred-vma" : "direct-vma");
+    if (b.buffer) { vmaDestroyBuffer'''),
         ('    if (sl_gipa) {\n        // Resolve the device loader',
          '''    if (impl_->address_history) {
         xc3_fault::enabled.store(true);
@@ -147,6 +197,9 @@ def main() -> None:
     if (sl_gipa) {
         // Resolve the device loader'''),
         terminal_loss_change(args.gfx / "vk_device.cpp"),
+        ('            const std::string why = query_device_fault();',
+         '''            if (xc3_fault::enabled.load()) xc3_fault::detected.store(xc3_fault::micros());
+            const std::string why = query_device_fault();'''),
         ('            snap += diag_extra_reports();',
          '''            snap += diag_extra_reports();
             if (xc3_fault::enabled.load()) snap += xc3_fault::draws().report();'''),
@@ -163,6 +216,11 @@ def main() -> None:
          '    if (s.dev->device_lost()) return;\n    s.st.frames++;\n    s.frame_number++;'),
     ])
     patch(args.gfx / "nvn" / "nvn_gpu.cpp", args.out / "nvn_gpu.cpp", [
+        *retirement_changes(args.gfx / "nvn" / "nvn_gpu.cpp"),
+        ('    g->flushed_pub.store(serial);\n    after_flush(serial);',
+         '    if (r == VK_SUCCESS && xc3_fault::enabled.load()) xc3_fault::state->publish(serial);\n    g->flushed_pub.store(serial);\n    after_flush(serial);'),
+        ('    g->flushed_pub.store(p.value);',
+         '    if (p.submitted && xc3_fault::enabled.load()) xc3_fault::state->publish(p.value);\n    g->flushed_pub.store(p.value);'),
         ('#include <algorithm>', '#include <algorithm>\n#include "xc3_fault_trace.h"'),
         ('        auto fn = std::move(g->deferred.front().fn);\n        g->deferred.pop_front();\n        g_gauge_deferred.sub(1);\n        fn();',
          '''        const uint64_t retirement_serial = g->deferred.front().serial;

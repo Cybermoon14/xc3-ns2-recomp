@@ -243,6 +243,46 @@ void mirror_chunk_bounds(const Mirror& m, size_t ci, uint64_t* lo, uint64_t* hi)
         "p3_gen_bump_gpu_write",
     )
 
+    # Correlate driver handles with the NVN owner while both are available.
+    text = replace_once(text, "#include <algorithm>", '#include <algorithm>\n#include "xc3_fault_trace.h"', "fault_header")
+    def before(site: str, code: str) -> None:
+        nonlocal text
+        text = replace_once(text, site, code + "\n" + site, "lifetime_" + site.strip()[:32])
+    before("    counters().pools_imported.fetch_add(1);",
+           """    if (xc3_fault::enabled.load())
+        xc3_fault::state->describe((uint64_t)c.buffer, size, what, (uint64_t)c.mem, 0, bci.usage, (uint64_t)g->base, off);""")
+    before("    if (c.buffer) buffer_views_forget(c.buffer);",
+           """    if (c.buffer && xc3_fault::enabled.load())
+        xc3_fault::state->release((uint64_t)c.buffer, c.size, "destroy_chunk");""")
+    before("    if (ci < m.chunk_host.size()) m.chunk_host[ci] = use_host ? 1 : 0;",
+           """    if (xc3_fault::enabled.load())
+        xc3_fault::state->describe((uint64_t)c.buffer, bytes, use_host ? "host-mirror" : "device-mirror",
+            0, 0, usage, (uint64_t)m.pg->base, c_lo, m.cap_id);""")
+    before("    out.offset = plan.offset;",
+           """    if (m->pool_bytes >= xc3_fault::large && xc3_fault::enabled.load(std::memory_order_relaxed))
+        xc3_fault::reference((uint64_t)cb, m->pool_bytes, current_serial(), write ? "mirror-write" : is_vertex ? "vertex" : "mirror-read");""")
+    before("    out.offset = off - c->off;",
+           """    if (c->size >= xc3_fault::large && xc3_fault::enabled.load(std::memory_order_relaxed))
+        xc3_fault::reference((uint64_t)c->buffer, c->size, current_serial(), "host-import");""")
+    before("            vkCmdCopyBuffer(pc, u.buffer, m.chunks[ci].buffer, 1, &c);",
+           '            xc3_fault::reference((uint64_t)m.chunks[ci].buffer, m.chunks[ci].size, current_serial(), "prologue-copy");')
+    before("        vkCmdCopyBuffer(cb, buf, m.chunks[ci].buffer, static_cast<uint32_t>(copies.size()), copies.data());",
+           '        xc3_fault::reference((uint64_t)m.chunks[ci].buffer, m.chunks[ci].size, current_serial(), "capture-copy");')
+    before("                if (src != cur_src || dst != cur_dst) {",
+           '                xc3_fault::reference((uint64_t)src, m->chunks[ci].size, current_serial(), "writeback");')
+
+    # Submit captures can outlive a pool or find its address reused by a new mirror.
+    text = replace_once(text, "    std::vector<std::pair<Mirror*, uint64_t>> lost;",
+                        "    struct LostPage { Mirror* m; uint64_t id, page; };\n    std::vector<LostPage> lost;", "capture_generation")
+    text = replace_once(text, "cap->lost.emplace_back(mp, pages[k]);",
+                        "cap->lost.push_back({mp, m.cap_id, pages[k]});", "save_generation")
+    text = replace_once(text, "if (mirror_alive(l.first, l.first->cap_id)) mem::ww::release_written(l.first->ww, l.second);",
+                        "if (mirror_alive(l.m, l.id)) mem::ww::release_written(l.m->ww, l.page);", "check_generation")
+    text = replace_once(text, "    out_unregister(m);",
+                        """    out_unregister(m);
+    // A stale exclusion must not apply to a new mirror at the same address.
+    std::erase_if(g_cap_wr, [m](const CapWrite& w) { return w.m == m; });
+    std::erase_if(g_cap_wb, [m](const CapWrite& w) { return w.m == m; });""", "forget_capture_writes")
     write_changed(dst, text)
 
 

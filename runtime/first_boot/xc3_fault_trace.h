@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <chrono>
 #include <atomic>
 #include <mutex>
 #include <cstring>
@@ -22,14 +23,80 @@ struct Mapping {
     U handle{}, base{}, bytes{}, generation{}, retired_at{}, unbind_event{};
     unsigned type{}; U retire_serial{};
 };
+// Preserve large allocation lifetimes independently of small texture churn.
+// All microseconds are measured on one process-local steady clock.
+inline U micros() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+inline std::atomic<U> submitted{0}, detected{0};
+constexpr U large = 16ull << 20;
+struct Life {
+    U h{}, base{}, bytes{}, bind{}, unbind{}, born{}, died{}, released{}, retirementSerial{};
+    U memory{}, offset{}, guest{}, poolOffset{}, poolGeneration{}, usage{};
+    U recorded{}, queued{}, completedAtFree{}, submittedAtFree{}, completedAtUnbind{}, submittedAtUnbind{};
+    unsigned type{};
+    char role[48]{}, reason[40]{}, access[32]{};
+};
 struct State {
     std::mutex lock;
     std::array<Mapping,32768> active{};
     std::array<Mapping,1024> retired{};
+    std::array<Life,2048> lives{};
+    U next{};
+    Life* live(U h, unsigned type=9) {
+        for (U i=0;i<lives.size() && i<next;++i) {
+            auto& l=lives[(next-1-i)%lives.size()];
+            if (l.h==h && l.type==type && !l.unbind) return &l;
+        }
+        return nullptr;
+    }
+    void describe(U h,U bytes,const char* role,U mem,U off,U usage,U guest=0,U poolOffset=0,U id=0) {
+        if(bytes<large) return;
+        std::lock_guard guard(lock);
+        if(auto* l=live(h)) {
+            std::snprintf(l->role,sizeof l->role,"%s",role?role:"unnamed");
+            if(mem){l->memory=mem; l->offset=off;}
+            l->usage=usage; l->guest=guest; l->poolOffset=poolOffset; l->poolGeneration=id;
+        }
+    }
+    void release(U h,U bytes,const char* reason) {
+        if(bytes<large) return;
+        std::lock_guard guard(lock);
+        if(auto* l=live(h)) {
+            l->released=micros(); l->retirementSerial=retirement;
+            l->completedAtFree=completed.load(); l->submittedAtFree=submitted.load();
+            std::snprintf(l->reason,sizeof l->reason,"%s",reason);
+        }
+    }
+    void use(U h,U serial,const char* access) {
+        std::lock_guard guard(lock);
+        if(auto* l=live(h)) {
+            l->recorded=serial;
+            std::snprintf(l->access,sizeof l->access,"%s",access);
+        }
+    }
+    void publish(U serial) {
+        std::lock_guard guard(lock);
+        const auto prev=submitted.exchange(serial);
+        for(U i=0;i<next && i<lives.size();++i) {
+            auto& l=lives[i];
+            if(!l.unbind && l.recorded>prev && l.recorded<=serial) l.queued=l.recorded;
+        }
+    }
     U drops{}, unmatched{}, retire_count{};
     size_t start(U h) const { return ((h ^ (h >> 17)) * 11400714819323198485ull) >> 49; }
     void event(U seq,U h,U base,U bytes,unsigned type,bool bind) {
         std::lock_guard guard(lock);
+        if(bytes>=large && (type==8 || type==9)) {
+            if(bind) {
+                auto& l=lives[next++%lives.size()];
+                l={}; l.h=h; l.base=base; l.bytes=bytes; l.bind=seq; l.born=micros(); l.type=type;
+            } else if(auto* l=live(h,type); l && l->base==base && l->bytes==bytes) {
+                l->unbind=seq; l->died=micros();
+                l->completedAtUnbind=completed.load(); l->submittedAtUnbind=submitted.load();
+            }
+        }
         Mapping* free = nullptr;
         for (size_t j=0;j<64;++j) {
             auto& m=active[(start(h)+j)%active.size()];
@@ -66,11 +133,37 @@ struct State {
                 out+=line; if(++hits==12) break;
             }
         };
-        scan(active); scan(retired); return out;
+        scan(active); scan(retired);
+        unsigned hits=0;
+        for(U i=0;i<next && i<lives.size() && hits<12;++i) {
+            const auto& l=lives[(next-1-i)%lives.size()];
+            if(l.base>hi || (lo>=l.base && lo-l.base>=l.bytes)) continue;
+            ++hits;
+            char row[1024];
+            std::snprintf(row,sizeof row,
+                "\nlife type=%u handle=0x%llx range=0x%llx+0x%llx events=%llu/%llu role=%s memory=0x%llx offset=0x%llx usage=0x%llx guest=0x%llx poolOffset=0x%llx poolGen=%llu"
+                " access=%s resolved=%llu published=%llu release=%s retirement=%llu atRelease(submit/done)=%llu/%llu atUnbind(submit/done)=%llu/%llu"
+                " us(bind/release/unbind/detection)=%llu/%llu/%llu/%llu",
+                l.type,l.h,l.base,l.bytes,l.bind,l.unbind,l.role,l.memory,l.offset,l.usage,l.guest,l.poolOffset,l.poolGeneration,
+                l.access,l.recorded,l.queued,l.reason,l.retirementSerial,l.submittedAtFree,l.completedAtFree,l.submittedAtUnbind,l.completedAtUnbind,
+                l.born,l.released,l.died,detected.load());
+            out+=row;
+        }
+        return out;
     }
 };
 inline State* state=nullptr;
 inline State& init() { static State data; state=&data; return data; }
+// Avoid taking the diagnostic lock for every repeated bind.
+inline void reference(U handle,U bytes,U serial,const char* access) {
+    if(bytes<large || !enabled.load(std::memory_order_relaxed)) return;
+    struct Recent { U h{},serial{}; const char* access{}; };
+    thread_local Recent recent[64]{};
+    auto& r=recent[(handle>>5)%64];
+    if(r.h==handle && r.serial==serial && r.access==access) return;
+    r={handle,serial,access};
+    state->use(handle,serial,access);
+}
 struct Slot { U handle,offset,range,gen,atDraw; unsigned binding,type; };
 struct Draw {
     U serial,pipe,done,addr,size,ds;
