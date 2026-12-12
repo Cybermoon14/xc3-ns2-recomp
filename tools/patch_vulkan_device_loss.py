@@ -20,7 +20,8 @@ def address_binding_changes() -> list[tuple[str, str]]:
     return [
         ("#include <algorithm>",
          '''#include <algorithm>
-#include <array>'''),
+#include <array>
+#include "xc3_fault_trace.h"'''),
         ("    std::mutex fault_mu;",
          '''    // Optional, bounded driver-reported mappings, including unbinds.
     struct AddressEvent {
@@ -49,6 +50,8 @@ def address_binding_changes() -> list[tuple[str, str]]:
                     history[impl->address_events++ % history.size()] = {
                         binding.baseAddress, binding.size, object.objectHandle, object.objectType,
                         binding.bindingType, binding.flags};
+                    xc3_fault::state->event(impl->address_events, object.objectHandle, binding.baseAddress,
+                        binding.size, object.objectType, binding.bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT);
                 }
                 break;
             }
@@ -75,8 +78,10 @@ def address_binding_changes() -> list[tuple[str, str]]:
     // VK_EXT_device_fault: when the GPU drops the device,'''),
         ("    vkGetPhysicalDeviceFeatures2(physical_, &avail);",
          '''    vkGetPhysicalDeviceFeatures2(physical_, &avail);
-    if (address_report.reportAddressBinding)
+    if (address_report.reportAddressBinding) {
+        xc3_fault::init();
         impl_->address_history = std::make_unique<Impl::AddressHistory>();
+    }
     if (want_address_report)
         NXLOG_I(kTag, "fault address binding history: %s", impl_->address_history ? "on" : "unavailable");'''),
         ('''        out += buf;
@@ -90,6 +95,7 @@ def address_binding_changes() -> list[tuple[str, str]]:
         const uint64_t mask = a.addressPrecision ? a.addressPrecision - 1 : 0;
         const uint64_t first = a.reportedAddress & ~mask;
         const uint64_t last = a.reportedAddress | mask;
+        out += xc3_fault::state->overlaps(first, last);
         unsigned matches = 0;
         for (uint64_t event = impl_->address_events; event > impl_->address_events - count && matches < 8; --event) {
             const auto& e = history[(event - 1) % history.size()];
@@ -132,22 +138,19 @@ def main() -> None:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     patch(args.gfx / "vk_device.cpp", args.out / "vk_device.cpp", [
-        ('    avail.features.robustBufferAccess = VK_FALSE;',
-         '''    // Opt-in for repeatable invalid GPU reads. Keep NVN update-after-bind legal.
-    const bool request_bounds = config_get_bool("gfx", "robust_buffer_access", false);
-    bool allow_bounds = false;
-    if (request_bounds && avail.features.robustBufferAccess) {
-        VkPhysicalDeviceVulkan12Properties props12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
-        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &props12};
-        vkGetPhysicalDeviceProperties2(physical_, &props);
-        allow_bounds = props12.robustBufferAccessUpdateAfterBind == VK_TRUE;
-    }
-    avail.features.robustBufferAccess = allow_bounds ? VK_TRUE : VK_FALSE;
-    if (request_bounds)
-        NXLOG_I(kTag, "Issue 16: robustBufferAccess %s", allow_bounds ? "enabled" : "unsupported with update-after-bind");'''),
         *address_binding_changes(),
-        ('namespace nxrt::gfx {', 'namespace ouroboros { [[noreturn]] void exit_after_device_loss(); }\n\nnamespace nxrt::gfx {'),
+        ('    if (sl_gipa) {\n        // Resolve the device loader',
+         '''    if (impl_->address_history) {
+        xc3_fault::enabled.store(true);
+        NXLOG_I(kTag, "Issue16 address binding feature enabled after vkCreateDevice");
+    }
+    if (sl_gipa) {
+        // Resolve the device loader'''),
         terminal_loss_change(args.gfx / "vk_device.cpp"),
+        ('            snap += diag_extra_reports();',
+         '''            snap += diag_extra_reports();
+            if (xc3_fault::enabled.load()) snap += xc3_fault::draws().report();'''),
+        ('namespace nxrt::gfx {', 'namespace ouroboros { [[noreturn]] void exit_after_device_loss(); }\n\nnamespace nxrt::gfx {'),
         ('        sr = vkQueueSubmit(queue_, 1, &si, impl_->once_fence);',
          '        sr = device_lost() ? VK_ERROR_DEVICE_LOST : vkQueueSubmit(queue_, 1, &si, impl_->once_fence);'),
     ])
@@ -160,6 +163,16 @@ def main() -> None:
          '    if (s.dev->device_lost()) return;\n    s.st.frames++;\n    s.frame_number++;'),
     ])
     patch(args.gfx / "nvn" / "nvn_gpu.cpp", args.out / "nvn_gpu.cpp", [
+        ('#include <algorithm>', '#include <algorithm>\n#include "xc3_fault_trace.h"'),
+        ('        auto fn = std::move(g->deferred.front().fn);\n        g->deferred.pop_front();\n        g_gauge_deferred.sub(1);\n        fn();',
+         '''        const uint64_t retirement_serial = g->deferred.front().serial;
+        auto fn = std::move(g->deferred.front().fn);
+        g->deferred.pop_front();
+        g_gauge_deferred.sub(1);
+        if (xc3_fault::enabled.load()) { xc3_fault::Retiring scope(retirement_serial); fn(); }
+        else fn();'''),
+        ('    if (v > g->completed.load()) g->completed.store(v);',
+         '    if (v > g->completed.load()) { g->completed.store(v); if (xc3_fault::enabled.load()) xc3_fault::completed.store(v); }'),
         ('''    if (vkGetSemaphoreCounterValue(g->dev->device(), g->present_timeline, &v) == VK_SUCCESS && v > g->present_completed)
         g->present_completed = v;''',
          '''    const VkResult r = vkGetSemaphoreCounterValue(g->dev->device(), g->present_timeline, &v);

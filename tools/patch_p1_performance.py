@@ -195,6 +195,87 @@ void draw_ring_note(uint32_t count, uint32_t instances, bool indexed) {
         "vertex_invalidation_next_draw",
     )
 
+    # Issue 16. Keep evidence of the actual set writes, including template writes and cache hits.
+    text = replace_once(text, '#include <algorithm>', '#include <algorithm>\n#include "xc3_fault_trace.h"', 'fault header')
+    anchor = 'PushedSet0 g_pushed0;'
+    text = replace_once(text, anchor, anchor + '''
+struct EvidenceSet { unsigned count; xc3_fault::Slot slots[32]; };
+std::unordered_map<VkDescriptorSet,EvidenceSet> evidence_sets;
+void save_set(VkDescriptorSet ds,const EvidenceSet& data) {
+    if (!data.count || !xc3_fault::enabled.load()) return;
+    if (evidence_sets.size()>=4096) evidence_sets.clear();
+    auto& saved=evidence_sets[ds];
+    saved.count=data.count;
+    std::lock_guard guard(xc3_fault::state->lock);
+    for(unsigned i=0;i<data.count;++i) {
+        saved.slots[i]=data.slots[i];
+        saved.slots[i].gen=xc3_fault::state->generation(saved.slots[i].handle);
+    }
+}''','fault sets')
+    text = text.replace('g_set_cache.clear();','g_set_cache.clear(); evidence_sets.clear();')
+    anchor='    const std::vector<uint32_t>& sidx = pl.set_binding_idx[set];'
+    text = replace_once(text,anchor,anchor+'''
+    EvidenceSet observed;
+    observed.count=0;
+    const bool watch_set = set==0 && xc3_fault::enabled.load();''','fault set init')
+    anchor='            if (use_push0) {\n                const uint32_t pi = out_push0->count++;'
+    text=replace_once(text,anchor,'''            if (watch_set && observed.count<32)
+                observed.slots[observed.count++]={reinterpret_cast<uint64_t>(bi.buffer),bi.offset,bi.range,0,0,
+                    static_cast<unsigned>(d.binding),static_cast<unsigned>(d.type)};
+'''+anchor,'fault buffer')
+    if text.count('g_set_cache.put(key, ds);')!=2: raise RuntimeError('set write sites changed')
+    text=text.replace('g_set_cache.put(key, ds);','g_set_cache.put(key, ds); if (watch_set) save_set(ds,observed);')
+    anchor='void do_draw_arrays(const P_DrawArrays& p) {'
+    text=replace_once(text,anchor,'''
+void issue16_draw(unsigned count,unsigned instances,unsigned base,int vertex,bool indexed) {
+    if (!xc3_fault::enabled.load(std::memory_order_relaxed) || !S.stage[kVertex]) return;
+    const auto& vs=S.stage[kVertex]->hash;
+    if(vs!="3e4d0781aeb5767a" && vs!="345f96bc0c1520b1" && vs!="e591a5b0b41ef4e2" && vs!="979fca7183e5cecf") return;
+    auto& log=xc3_fault::draws();
+    std::lock_guard guard(log.lock);
+    auto& d=log.ring[log.total++%log.ring.size()];
+    d.used=0; d.serial=F->serial; d.done=xc3_fault::completed.load(); d.pipe=reinterpret_cast<uint64_t>(g_bound_pipeline);
+    std::snprintf(d.vs,sizeof d.vs,"%s",vs.c_str());
+    std::snprintf(d.fs,sizeof d.fs,"%s",S.stage[kFragment]?S.stage[kFragment]->hash.c_str():"-");
+    d.count=count; d.instances=instances; d.base=base; d.vertex=vertex; d.xfb=g_pipe_xfb;
+    const auto& c3=S.ubo[kVertex][3]; d.addr=c3.addr; d.size=c3.size;
+    d.mask=g_key_inst_mask; d.safe=g_vb_safe_mask;
+    d.stream=~0u; d.format=d.offset=d.stride=d.divisor=0;
+    if (S.attr_count && unsigned(S.attr[0].stream)<16) {
+        d.stream=S.attr[0].stream; d.format=unsigned(S.attr[0].format); d.offset=S.attr[0].relative_offset;
+        d.stride=unsigned(S.stream[d.stream].stride); d.divisor=unsigned(S.stream[d.stream].divisor);
+    }
+    d.pushed=g_pl && g_pl->push_set0 && g_pushed0.cb==F->cb;
+    auto ds=g_bound_ds_cb==F->cb && !d.pushed?g_bound_ds[0]:VK_NULL_HANDLE;
+    d.ds=reinterpret_cast<uint64_t>(ds);
+    auto it=evidence_sets.find(ds); d.known=d.pushed || it!=evidence_sets.end();
+    if(d.pushed) {
+        for(unsigned i=0;i<g_pushed0.count && i<32;++i) {
+            auto& b=g_pushed0.w[i];
+            d.slots[d.used++]={reinterpret_cast<uint64_t>(b.buffer),b.offset,b.range,0,0,b.binding,b.type};
+        }
+    } else if(d.known) {
+        for(unsigned i=0;i<it->second.count;++i) d.slots[d.used++]=it->second.slots[i];
+    }
+    unsigned seen=0;
+    for(unsigned i=0;i<g_key_attr_count && g_bound_vb_cb==F->cb;++i) {
+        unsigned b=g_key_binding[i]; if(b>=16 || (seen&(1u<<b))) continue;
+        seen|=1u<<b;
+        auto& v=g_bound_vb[b];
+        if(v.valid) d.slots[d.used++]={reinterpret_cast<uint64_t>(v.buf),v.off,v.size,0,0,b,100};
+    }
+    if(indexed && g_bound_ib_cb==F->cb)
+        d.slots[d.used++]={reinterpret_cast<uint64_t>(g_bound_ib_buf),g_bound_ib_off,
+            uint64_t(count)*(g_bound_ib_type==VK_INDEX_TYPE_UINT32?4:g_bound_ib_type==VK_INDEX_TYPE_UINT16?2:1),0,0,0,101};
+    std::lock_guard mapping(xc3_fault::state->lock);
+    for(unsigned j=0;j<d.used;++j) d.slots[j].atDraw=xc3_fault::state->generation(d.slots[j].handle);
+}
+'''+anchor,'fault draw')
+    for call, params in [('vkCmdDraw(F->cb, p.count, inst, p.first, p.base_instance)', 'p.count,inst,p.base_instance,p.first,false'),
+                         ('vkCmdDrawIndexed(F->cb, n, inst, 0, 0, p.base_instance)', 'n,inst,p.base_instance,0,true'),
+                         ('vkCmdDrawIndexed(F->cb, n, inst, 0, p.base_vertex, p.base_instance)', 'n,inst,p.base_instance,p.base_vertex,true'),
+                         ('vkCmdDrawIndexed(F->cb, p.count, inst, 0, p.base_vertex, p.base_instance)', 'p.count,inst,p.base_instance,p.base_vertex,true')]:
+        text=replace_once(text,call+';', 'issue16_draw('+params+'); '+call+';', 'fault direct draw')
     write_changed(dst, text)
 
 
