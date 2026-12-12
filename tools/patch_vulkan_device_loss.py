@@ -183,6 +183,22 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     patch(args.gfx / "vk_device.cpp", args.out / "vk_device.cpp", [
         *address_binding_changes(),
+        ('    avail.features.robustBufferAccess = VK_FALSE;',
+         '''    // Cadensia probe. Keep the stock policy unless both robust access levels
+    // and update-after-bind are compatible. Preserve every existing pNext entry.
+    const bool guard_buffers = config_get_bool("gfx", "guard_buffer_ranges", false);
+    VkPhysicalDeviceRobustness2FeaturesEXT bounds = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+    if (guard_buffers && rba2 && avail.features.robustBufferAccess) {
+        VkPhysicalDeviceVulkan12Properties props12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &props12};
+        vkGetPhysicalDeviceProperties2(physical_, &props);
+        if (props12.robustBufferAccessUpdateAfterBind) {
+            bounds.robustBufferAccess2 = VK_TRUE;
+            bounds.pNext = avail.pNext;
+            avail.pNext = &bounds;
+        }
+    }
+    avail.features.robustBufferAccess = bounds.robustBufferAccess2;'''),
         ('    b.mapped = info.pMappedData;', '''    b.mapped = info.pMappedData;
     if (xc3_fault::enabled.load() && size >= xc3_fault::large)
         xc3_fault::state->describe((uint64_t)b.buffer, size, name, (uint64_t)info.deviceMemory, info.offset, usage);'''),
@@ -190,7 +206,9 @@ def main() -> None:
         xc3_fault::state->release((uint64_t)b.buffer, b.size, xc3_fault::retirement ? "deferred-vma" : "direct-vma");
     if (b.buffer) { vmaDestroyBuffer'''),
         ('    if (sl_gipa) {\n        // Resolve the device loader',
-         '''    if (impl_->address_history) {
+         '''    if (guard_buffers)
+        NXLOG_I(kTag, "Issue16 guard_buffer_ranges: %s", bounds.robustBufferAccess2 ? "robustBufferAccess2 active" : "unsupported, original policy");
+    if (impl_->address_history) {
         xc3_fault::enabled.store(true);
         NXLOG_I(kTag, "Issue16 address binding feature enabled after vkCreateDevice");
     }

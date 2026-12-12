@@ -225,6 +225,25 @@ void save_set(VkDescriptorSet ds,const EvidenceSet& data) {
 '''+anchor,'fault buffer')
     if text.count('g_set_cache.put(key, ds);')!=2: raise RuntimeError('set write sites changed')
     text=text.replace('g_set_cache.put(key, ds);','g_set_cache.put(key, ds); if (watch_set) save_set(ds,observed);')
+    # The tail of the CPU ring can be many passes ahead of the GPU. Refine only
+    # the two recurring NV checkpoints. Keep tags independent of frame number.
+    anchor = '    draw_ring_note(count, instances, indexed);'
+    text = replace_once(text, anchor, anchor + '''
+    if (xc3_fault::enabled.load(std::memory_order_relaxed) && S.ncolor == 3 &&
+        static_cast<unsigned>(P.depth_fmt) == 130 && device().features().device_diagnostic_checkpoints) {
+        const unsigned fmt = static_cast<unsigned>(P.color_fmt[0]);
+        static thread_local VkPipeline previous = VK_NULL_HANDLE;
+        if ((fmt == 97 || fmt == 122) && (!g_pass_draws || previous != g_bound_pipeline)) {
+            previous = g_bound_pipeline;
+            const auto* vs = S.stage[kVertex];
+            const auto* fs = S.stage[kFragment];
+            char tag[112];
+            std::snprintf(tag, sizeof tag, "pass %ux%u c3:%u d:130 VS %.16s FS %.16s",
+                P.extent.width, P.extent.height, fmt,
+                vs ? vs->hash.c_str() : "-", fs ? fs->hash.c_str() : "-");
+            device().cmd_checkpoint(F->cb, tag);
+        }
+    }''', 'issue16_pass_shader_markers')
     anchor='void do_draw_arrays(const P_DrawArrays& p) {'
     text=replace_once(text,anchor,'''
 void issue16_draw(unsigned count,unsigned instances,unsigned base,int vertex,bool indexed) {
